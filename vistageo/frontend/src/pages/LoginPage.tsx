@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import { Link, useLocation, useNavigate } from 'react-router-dom'
+import { Eye, EyeOff } from 'lucide-react'
 import { useAuth } from '../auth/AuthContext'
 import { Button } from '../components/Button'
 import { Icon } from '../components/Icon'
@@ -11,6 +12,7 @@ export function LoginPage() {
   const location = useLocation()
   const [username, setUsername] = useState('')
   const [password, setPassword] = useState('')
+  const [showPassword, setShowPassword] = useState(false)
   const [error, setError] = useState('')
   const [loading, setLoading] = useState(false)
 
@@ -51,11 +53,23 @@ export function LoginPage() {
           {location.state?.sessionExpired && <p className="alert alert-warning">La sesión venció o fue revocada. Inicia sesión nuevamente.</p>}
           <Input
             label="Contraseña"
-            type="password"
+            type={showPassword ? 'text' : 'password'}
             value={password}
             onChange={(e) => setPassword(e.target.value.toUpperCase())}
             autoComplete="current-password"
             placeholder="Ingresa tu contraseña"
+            className="pr-12"
+            trailing={
+              <button
+                type="button"
+                onClick={() => setShowPassword((visible) => !visible)}
+                aria-label={showPassword ? 'Ocultar contraseña' : 'Mostrar contraseña'}
+                aria-pressed={showPassword}
+                className="rounded p-1 text-slate-500 hover:text-text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-action"
+              >
+                {showPassword ? <EyeOff className="h-5 w-5" aria-hidden="true" /> : <Eye className="h-5 w-5" aria-hidden="true" />}
+              </button>
+            }
             required
           />
           {error && (
