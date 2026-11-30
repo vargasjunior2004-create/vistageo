@@ -54,6 +54,7 @@ export function UpdateLocation({ userId, location, technicianName, photoVersion,
 
   const open = async () => {
     setError('')
+    setShareDetails(null)
     setBusy(true)
     setLoadingReasons(true)
     try {

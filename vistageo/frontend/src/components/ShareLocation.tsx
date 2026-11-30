@@ -34,8 +34,10 @@ export function ShareLocation({ locationId, ...details }: Props) {
   }, [attempt, details.kardex, locationId])
 
   const share = async () => {
-    if (!file || !navigator.share || !navigator.canShare?.({ files: [file] })) {
+    if (!file) return
+    if (!navigator.share || !navigator.canShare?.({ files: [file] })) {
       setFallback(true)
+      notifications.info('Este navegador no permite compartir archivos directamente. Usa las opciones de descarga y copia.')
       return
     }
     try {
@@ -77,8 +79,12 @@ export function ShareLocation({ locationId, ...details }: Props) {
 
   return (
     <section className="space-y-3 rounded-xl border border-blue-200 bg-blue-50 p-4" aria-label="Compartir operación">
-      {loading ? <p role="status" className="text-sm text-slate-700">Preparando la fotografía WEBP para compartir...</p>
-        : loadError ? <>
+      <p className="text-sm font-semibold text-slate-800">Operación guardada correctamente.</p>
+      <Button type="button" disabled={loading || loadError || !file} onClick={() => void share()}>
+        <Share2 size={18} />
+        {loadError ? 'Foto no disponible' : loading ? 'Preparando foto WEBP...' : 'Compartir foto y ubicación'}
+      </Button>
+      {loadError ? <>
           <p role="alert" className="text-sm text-slate-700">La operación se guardó correctamente. No se pudo cargar la foto para compartir.</p>
           <Button type="button" variant="secondary" onClick={() => {
             setLoading(true)
@@ -87,27 +93,22 @@ export function ShareLocation({ locationId, ...details }: Props) {
             setFallback(false)
             setAttempt((value) => value + 1)
           }}>Reintentar preparación</Button>
-        </> : <>
-          <p className="text-sm font-semibold text-slate-800">Operación guardada correctamente.</p>
-          {!fallback
-            ? <Button type="button" onClick={() => void share()}><Share2 size={18} /> Compartir foto y ubicación</Button>
-            : <>
-              <p className="text-sm text-slate-700">Este navegador no admite compartir archivos directamente. Descarga la foto y copia el mensaje para enviarlos juntos.</p>
-              <div className="flex flex-wrap gap-2">
-                <Button type="button" variant="secondary" onClick={download}><Download size={18} /> Descargar foto WEBP</Button>
-                <Button type="button" variant="secondary" onClick={() => void copyMessage()}><Copy size={18} /> Copiar mensaje</Button>
-              </div>
-              <label className="block text-xs font-medium text-slate-700">
-                Mensaje completo · mantén pulsado para seleccionar y copiar
-                <textarea
-                  className="mt-1 block min-h-32 w-full rounded-lg border border-border bg-white p-3 text-sm"
-                  readOnly
-                  value={message}
-                  onFocus={(event) => event.currentTarget.select()}
-                  aria-label="Mensaje completo con ubicación GPS"
-                />
-              </label>
-            </>}
+        </> : fallback && file && <>
+          <p className="text-sm text-slate-700">Este navegador no admite compartir archivos directamente. Descarga la foto y copia el mensaje para enviarlos juntos.</p>
+          <div className="flex flex-wrap gap-2">
+            <Button type="button" variant="secondary" onClick={download}><Download size={18} /> Descargar foto WEBP</Button>
+            <Button type="button" variant="secondary" onClick={() => void copyMessage()}><Copy size={18} /> Copiar mensaje</Button>
+          </div>
+          <label className="block text-xs font-medium text-slate-700">
+            Mensaje completo · mantén pulsado para seleccionar y copiar
+            <textarea
+              className="mt-1 block min-h-32 w-full rounded-lg border border-border bg-white p-3 text-sm"
+              readOnly
+              value={message}
+              onFocus={(event) => event.currentTarget.select()}
+              aria-label="Mensaje completo con ubicación GPS"
+            />
+          </label>
         </>}
     </section>
   )
