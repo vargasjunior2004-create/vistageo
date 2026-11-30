@@ -269,7 +269,6 @@ export function LocationSearchPage() {
             key={selected.id}
             userId={user.id}
             location={selected}
-            technicianName={user.username}
             photoVersion={photoVersion}
             canPhoto={hasPermission('ubicaciones.fotografia.editar')}
             canGps={hasPermission('ubicaciones.gps.editar')}

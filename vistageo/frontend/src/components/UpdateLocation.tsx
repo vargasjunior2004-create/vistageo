@@ -9,7 +9,6 @@ import type { Location, UpdateReason } from '../types/api'
 import { Button } from './Button'
 import { CameraInput } from './CameraInput'
 import { GpsCapture } from './GpsCapture'
-import { ShareLocation } from './ShareLocation'
 import { SkeletonText } from './Skeleton'
 import type { GpsPosition } from '../services/gpsCapture'
 import { notifications } from '../services/notifications'
@@ -17,14 +16,13 @@ import { notifications } from '../services/notifications'
 type Props = {
   userId: number
   location: Location
-  technicianName: string
   photoVersion: string | null
   canPhoto: boolean
   canGps: boolean
   onUpdated: () => void
 }
 
-export function UpdateLocation({ userId, location, technicianName, photoVersion, canPhoto, canGps, onUpdated }: Props) {
+export function UpdateLocation({ userId, location, photoVersion, canPhoto, canGps, onUpdated }: Props) {
   const [draft, setDraft] = useState<LocationUpdateDraft | null>(null)
   const [legacy, setLegacy] = useState<PhotoReplacementDraft | null>(null)
   const [loading, setLoading] = useState(true)
@@ -41,7 +39,6 @@ export function UpdateLocation({ userId, location, technicianName, photoVersion,
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const [message, setMessage] = useState('')
-  const [shareDetails, setShareDetails] = useState<{ occurredAt: string; latitude: string | number | null; longitude: string | number | null } | null>(null)
 
   useEffect(() => {
     let active = true
@@ -54,7 +51,6 @@ export function UpdateLocation({ userId, location, technicianName, photoVersion,
 
   const open = async () => {
     setError('')
-    setShareDetails(null)
     setBusy(true)
     setLoadingReasons(true)
     try {
@@ -88,11 +84,6 @@ export function UpdateLocation({ userId, location, technicianName, photoVersion,
       if (result.estado === 'pendiente_limpieza') {
         setMessage('Los cambios están guardados. La eliminación de la foto anterior sigue pendiente; reintenta.')
       } else {
-        setShareDetails({
-          occurredAt: new Date().toISOString(),
-          latitude: value.body.latitud ?? location.latitud,
-          longitude: value.body.longitud ?? location.longitud,
-        })
         notifications.success('Fachada actualizada correctamente.')
         if (value.legacy) {
           await deletePhotoDraft(userId, location.id)
@@ -118,7 +109,6 @@ export function UpdateLocation({ userId, location, technicianName, photoVersion,
     if (!legacy) return
     setBusy(true)
     setError('')
-    setShareDetails(null)
     try {
       const result = await apiRequest<{ estado: string }>(`/ubicaciones/${location.id}/fotografia`, { method: 'PUT', body: legacy })
       onUpdated()
@@ -164,15 +154,6 @@ export function UpdateLocation({ userId, location, technicianName, photoVersion,
   if (loading) return <div role="status" aria-label="Comprobando actualizaciones pendientes"><SkeletonText lines={2} /></div>
   if (draftsUnavailable) return <p role="alert" className="alert alert-error">{error}</p>
   return <section className="space-y-3 border-t border-slate-100 pt-4">
-    {shareDetails && <ShareLocation
-      locationId={location.id}
-      kardex={location.kardex}
-      operation="actualización"
-      technician={technicianName}
-      occurredAt={shareDetails.occurredAt}
-      latitude={shareDetails.latitude}
-      longitude={shareDetails.longitude}
-    />}
     {message && <p role="status" className="alert alert-info">{message}</p>}
     {error && <p role="alert" className="alert alert-error">{error}</p>}
     {draft ? <>
