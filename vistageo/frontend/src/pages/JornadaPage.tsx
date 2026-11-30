@@ -17,7 +17,7 @@ function PhotoThumbnail({ photo, contain = false }: { photo: JornadaPhoto; conta
   return url ? <img src={url} alt="Fotografía de jornada" className={`h-full w-full ${contain ? 'object-contain' : 'object-cover'}`} /> : null
 }
 
-export function JornadaPage({ mode }: { mode: 'camera' | 'gallery' }) {
+export function JornadaPage({ mode, userId }: { mode: 'camera' | 'gallery'; userId: number }) {
   const [photos, setPhotos] = useState<JornadaPhoto[]>([])
   const [selected, setSelected] = useState<string[]>([])
   const [descriptions, setDescriptions] = useState<Record<string, string>>({})
@@ -27,14 +27,14 @@ export function JornadaPage({ mode }: { mode: 'camera' | 'gallery' }) {
   const [photosLoaded, setPhotosLoaded] = useState(false)
 
   const load = async () => {
-    const saved = await listPhotos()
+    const saved = await listPhotos(userId)
     setPhotos(saved.sort((a, b) => b.createdAt - a.createdAt))
     setPhotosLoaded(true)
   }
 
   useEffect(() => {
     let active = true
-    listPhotos().then((items) => {
+    listPhotos(userId).then((items) => {
       if (active) {
         setPhotos(items.sort((a, b) => b.createdAt - a.createdAt))
         setPhotosLoaded(true)
@@ -43,7 +43,7 @@ export function JornadaPage({ mode }: { mode: 'camera' | 'gallery' }) {
       if (active) notifications.error('No se pudieron cargar las fotos. Inténtalo nuevamente.')
     }).finally(() => { if (active) setLoadingPhotos(false) })
     return () => { active = false }
-  }, [])
+  }, [userId])
 
   const capture = async (file: File) => {
     setBusy(true)
@@ -54,7 +54,7 @@ export function JornadaPage({ mode }: { mode: 'camera' | 'gallery' }) {
       }
       const image = await createImageBitmap(file)
       image.close()
-      await savePhoto(file)
+      await savePhoto(userId, file)
       notifications.success('Foto guardada en este dispositivo.')
       try {
         await load()
@@ -78,7 +78,7 @@ export function JornadaPage({ mode }: { mode: 'camera' | 'gallery' }) {
   const remove = async () => {
     if (!selected.length || !window.confirm(`¿Eliminar ${selected.length} foto(s) de este dispositivo?`)) return
     try {
-      await deletePhotos(selected)
+      await deletePhotos(userId, selected)
       setPhotos((current) => current.filter((photo) => !selected.includes(photo.id)))
       setDescriptions((current) => Object.fromEntries(
         Object.entries(current).filter(([id]) => !selected.includes(id)),
@@ -137,7 +137,7 @@ export function JornadaPage({ mode }: { mode: 'camera' | 'gallery' }) {
         <Link to="/jornada/camara">Sacar fotos</Link>
         <Link to="/jornada/fotos">Mis fotos ({photos.length})</Link>
       </div>
-      <p className="text-sm text-slate-600">Cualquier persona con acceso a este navegador puede ver las fotos locales. No borres los datos del sitio.</p>
+      <p className="text-sm text-slate-600">Las fotos se guardan en este dispositivo y solo se muestran en la cuenta que las capturó. No borres los datos del sitio.</p>
       {loadingPhotos && !photosLoaded && <div role="status" aria-label="Cargando fotos" className="sr-only">Cargando fotos...</div>}
       {!loadingPhotos && !photosLoaded && <Button type="button" variant="secondary" onClick={() => {
         setLoadingPhotos(true)

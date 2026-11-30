@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { Link, useLocation, useNavigate } from 'react-router-dom'
+import { useLocation, useNavigate } from 'react-router-dom'
 import { Eye, EyeOff } from 'lucide-react'
 import { useAuth } from '../auth/AuthContext'
 import { Button } from '../components/Button'
@@ -85,9 +85,6 @@ export function LoginPage() {
           Solicita tus credenciales al administrador del sistema.
         </p>
           <span className="mt-4 block text-center text-xs text-text-secondary">Version 0.1.0</span>
-        {localStorage.getItem('vistageo_jornada_habilitada') === 'true' && (
-          <p className="mt-4 text-center text-sm"><Link className="font-semibold text-blue-700" to="/jornada/camara">Abrir fotos de jornada en este dispositivo</Link></p>
-        )}
       </div>
     </div>
   )
