@@ -3,9 +3,11 @@ import { apiRequest } from '../api/client'
 import { useAuth } from '../auth/AuthContext'
 import { Button } from '../components/Button'
 import { Input } from '../components/Input'
-import { LocationPhoto } from '../components/LocationPhoto'
+import { LocationPhoto, type LocationPhotoResource } from '../components/LocationPhoto'
+import { SharePhoto } from '../components/SharePhoto'
 import { Skeleton, SkeletonCard } from '../components/Skeleton'
 import { UpdateLocation } from '../components/UpdateLocation'
+import { getLocationRevisions } from '../services/locationDetails'
 import type { Location, LocationRevision } from '../types/api'
 
 export function LocationsPage() {
@@ -27,6 +29,7 @@ export function LocationsPage() {
   const deliberateLoad = useRef(false)
   const [photoVersion, setPhotoVersion] = useState<string | null>(null)
   const [photoRevision, setPhotoRevision] = useState(0)
+  const [photoResource, setPhotoResource] = useState<LocationPhotoResource>({ status: 'loading', blob: null })
 
   const load = useCallback(async (signal?: AbortSignal, activity = false) => {
     setLoading(true)
@@ -74,9 +77,11 @@ export function LocationsPage() {
     setRevisions([])
     setRevisionsLoading(true)
     setError('')
-    apiRequest<LocationRevision[]>(`/ubicaciones/${selected.id}/revisiones`, { activity: true, signal: controller.signal })
+    getLocationRevisions(selected.id, null, controller.signal)
       .then(setRevisions)
-      .catch((err: Error) => { if (!controller.signal.aborted) setError(err.message) })
+      .catch((err: Error) => {
+        if (!controller.signal.aborted && err.name !== 'AbortError') setError(err.message)
+      })
       .finally(() => { if (!controller.signal.aborted) setRevisionsLoading(false) })
     return () => controller.abort()
   }, [selected, revisionVersion])
@@ -91,6 +96,11 @@ export function LocationsPage() {
     } catch (err) {
       setError(err instanceof Error ? err.message : 'No se pudo actualizar la ficha.')
     }
+  }
+
+  const retryPhoto = () => {
+    setPhotoResource({ status: 'loading', blob: null })
+    setPhotoRevision((value) => value + 1)
   }
 
   return (
@@ -115,7 +125,11 @@ export function LocationsPage() {
           {locations.length === 0 && !error ? <p className="empty-state col-span-full">No se encontraron ubicaciones.</p> : locations.map((loc) => (
             <button
               key={loc.id}
-              onClick={() => { setPhotoVersion(null); setSelected(loc) }}
+              onClick={() => {
+                setPhotoVersion(null)
+                setPhotoResource({ status: 'loading', blob: null })
+                setSelected(loc)
+              }}
               className={`rounded-xl border p-4 text-left transition-colors duration-150 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-action ${selected?.id === loc.id ? 'border-action bg-blue-50' : 'border-border bg-surface hover:bg-background'}`}
             >
               <p className="font-semibold text-slate-900">#{loc.id}</p>
@@ -134,7 +148,17 @@ export function LocationsPage() {
       {selected && (
         <div className="surface-panel space-y-3 p-5">
           <h2 className="font-semibold">Ubicación de {selected.kardex}</h2>
-          <LocationPhoto key={`${selected.id}-${photoRevision}`} locationId={selected.id} onVersion={setPhotoVersion} />
+          <LocationPhoto
+            key={`${selected.id}-${photoRevision}`}
+            locationId={selected.id}
+            onVersion={setPhotoVersion}
+            onResourceChange={setPhotoResource}
+          />
+          <SharePhoto
+            key={`share-${selected.id}-${photoRevision}`}
+            photo={photoResource}
+            onRetryPhoto={retryPhoto}
+          />
           <p className="text-sm text-slate-600">Coordenadas vigentes: {selected.latitud ?? '—'}, {selected.longitud ?? '—'} {selected.url_gps ?? ''}</p>
           <p className="text-sm text-slate-600">Origen vigente: {selected.metodo_coordenadas === 'GPS_DISPOSITIVO' ? 'GPS del dispositivo' : selected.metodo_coordenadas === 'ENLACE_COMPARTIDO' ? 'Enlace compartido' : 'Desconocido'}</p>
           <p className="text-sm text-slate-600">Precisión estimada: {selected.precision_metros === null ? 'No disponible' : `${selected.precision_metros} m`}</p>

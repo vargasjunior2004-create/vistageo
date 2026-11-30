@@ -5,6 +5,8 @@ import {
   type LocationUpdateBody, type LocationUpdateDraft, type PhotoReplacementDraft,
 } from '../services/localPhotos'
 import { encodeOfficialPhoto } from '../services/officialPhoto'
+import { invalidateLocationPhoto } from '../services/locationPhotos'
+import { invalidateLocationRevisions, invalidateLocationUpdates } from '../services/locationDetails'
 import { createRequestTimeout } from '../services/requestTimeout'
 import type { Location, UpdateReason } from '../types/api'
 import { Button } from './Button'
@@ -99,6 +101,9 @@ export function UpdateLocation({ userId, location, photoVersion, canPhoto, canGp
     try {
       const result = await apiRequest<{ estado: string }>(`/ubicaciones/${location.id}/actualizacion`, { method: 'PUT', body: value.body })
       if (result.estado !== 'finalizada' && result.estado !== 'pendiente_limpieza') throw new Error('El servidor devolvió un estado desconocido.')
+      if (value.body.fotografia_base64) invalidateLocationPhoto(location.id)
+      invalidateLocationUpdates(location.id)
+      if (value.body.latitud !== undefined) invalidateLocationRevisions(location.id)
       onUpdated()
       if (result.estado === 'pendiente_limpieza') {
         setMessage('Los cambios están guardados. La eliminación de la foto anterior sigue pendiente; reintenta.')
@@ -130,6 +135,8 @@ export function UpdateLocation({ userId, location, photoVersion, canPhoto, canGp
     setError('')
     try {
       const result = await apiRequest<{ estado: string }>(`/ubicaciones/${location.id}/fotografia`, { method: 'PUT', body: legacy })
+      invalidateLocationPhoto(location.id)
+      invalidateLocationUpdates(location.id)
       onUpdated()
       if (result.estado === 'finalizada') {
         await deletePhotoDraft(userId, location.id)
