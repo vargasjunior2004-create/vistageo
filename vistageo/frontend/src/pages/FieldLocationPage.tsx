@@ -5,6 +5,7 @@ import { useAuth } from '../auth/AuthContext'
 import { Button } from '../components/Button'
 import { CameraInput } from '../components/CameraInput'
 import { Input } from '../components/Input'
+import { ShareLocation } from '../components/ShareLocation'
 import { Skeleton, SkeletonCard } from '../components/Skeleton'
 import { notifications } from '../services/notifications'
 import { GpsCapture, type GpsCaptureHandle } from '../components/GpsCapture'
@@ -31,7 +32,7 @@ export function FieldLocationPage() {
   const [draft, setDraft] = useState<LocationDraft | null>(null)
   const [loadingDraft, setLoadingDraft] = useState(true)
   const [error, setError] = useState('')
-  const [message, setMessage] = useState('')
+  const [shareDetails, setShareDetails] = useState<{ location: Location; occurredAt: string; technician: string } | null>(null)
   const [busy, setBusy] = useState(false)
   const [saving, setSaving] = useState(false)
   const allowed = hasPermission('ubicaciones.registrar')
@@ -111,13 +112,18 @@ export function FieldLocationPage() {
     try {
       const result = await apiRequest<Location>('/registro-ubicacion', { method: 'POST', body: value })
       setLocation(result)
+      setShareDetails({
+        location: result,
+        occurredAt: result.creado_en ?? new Date().toISOString(),
+        technician: result.creado_por_nombre ?? user.username,
+      })
+      notifications.success('Ubicación y fotografía registradas correctamente.')
       setChecked(value.kardex)
       setPhoto('')
       setPosition(null)
       setMethod('')
       setSharedUrl('')
       setConfirmed(false)
-      setMessage('Ubicación y fotografía registradas correctamente.')
       try {
         await deleteDraft(user.id)
         setDraft(null)
@@ -179,8 +185,16 @@ export function FieldLocationPage() {
         <h1 className="page-title">Registrar ubicación</h1>
       </header>
       {error && <p role="alert" className="alert alert-error">{error}</p>}
-      {message && <p role="status" className="alert alert-info">{message}</p>}
       {busy && <p role="status" className="alert alert-info">{saving ? 'Guardando domicilio...' : 'Procesando, espera un momento...'}</p>}
+      {shareDetails && <ShareLocation
+        locationId={shareDetails.location.id}
+        kardex={shareDetails.location.kardex}
+        operation="registro"
+        technician={shareDetails.technician}
+        occurredAt={shareDetails.occurredAt}
+        latitude={shareDetails.location.latitud}
+        longitude={shareDetails.location.longitud}
+      />}
       {loadingDraft ? <div role="status" aria-label="Cargando borrador local"><SkeletonCard rows={4} /></div> : draft ? (
         <div className="alert alert-warning space-y-3 p-5">
           <p>Hay un registro pendiente para <strong>{draft.kardex}</strong>. Reintenta con los mismos datos.</p>
@@ -218,7 +232,7 @@ export function FieldLocationPage() {
             checkController.current?.abort()
             notifications.dismiss('consulta-kardex')
             setKardex(value); setChecked(null); setLocation(null); setPosition(null); setPhoto(''); setMethod(''); setSharedUrl(''); setConfirmed(false)
-            setError(''); setMessage(''); setCheckError(false); setChecking(value.length > 0)
+            setError(''); setShareDetails(null); setCheckError(false); setChecking(value.length > 0)
           }} required />
           {checking && <div role="status" aria-label="Comprobando kardex" className="mt-3"><Skeleton className="h-4 w-48 rounded-md" /></div>}
           {checkError && <div className="mt-2">
@@ -229,8 +243,8 @@ export function FieldLocationPage() {
       {!draft && location && (
         <div className="surface-panel space-y-3 p-5">
           <h2 className="font-semibold">Kardex: {location.kardex}</h2>
-          {!message && !location.registro_pendiente && <span className="status-badge status-badge-warning">Ubicación registrada</span>}
-          {!message && location.registro_pendiente && <p>Este registro está pendiente o requiere revisión. Si tienes el borrador original, reinténtalo; de lo contrario, contacta a un administrador.</p>}
+          {!shareDetails && !location.registro_pendiente && <span className="status-badge status-badge-warning">Ubicación registrada</span>}
+          {location.registro_pendiente && <p>Este registro está pendiente o requiere revisión. Si tienes el borrador original, reinténtalo; de lo contrario, contacta a un administrador.</p>}
         </div>
       )}
       {!draft && checked !== null && !location && (

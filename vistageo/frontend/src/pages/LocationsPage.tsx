@@ -138,7 +138,7 @@ export function LocationsPage() {
           <p className="text-sm text-slate-600">Coordenadas vigentes: {selected.latitud ?? '—'}, {selected.longitud ?? '—'} {selected.url_gps ?? ''}</p>
           <p className="text-sm text-slate-600">Origen vigente: {selected.metodo_coordenadas === 'GPS_DISPOSITIVO' ? 'GPS del dispositivo' : selected.metodo_coordenadas === 'ENLACE_COMPARTIDO' ? 'Enlace compartido' : 'Desconocido'}</p>
           <p className="text-sm text-slate-600">Precisión estimada: {selected.precision_metros === null ? 'No disponible' : `${selected.precision_metros} m`}</p>
-          {user && <UpdateLocation key={selected.id} userId={user.id} location={selected} photoVersion={photoVersion}
+          {user && <UpdateLocation key={selected.id} userId={user.id} location={selected} technicianName={user.username} photoVersion={photoVersion}
             canPhoto={hasPermission('ubicaciones.fotografia.editar')} canGps={hasPermission('ubicaciones.gps.editar')}
             onUpdated={() => void refreshSelected(selected.id)} />}
           <h3 className="font-semibold">Revisiones históricas</h3>
