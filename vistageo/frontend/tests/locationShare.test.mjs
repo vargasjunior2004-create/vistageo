@@ -44,6 +44,19 @@ test('identifica las actualizaciones y no inventa coordenadas cuando no están d
   assert.match(message, /Coordenadas GPS no disponibles/)
 })
 
+test('omite operación y metadatos cuando se comparte una fachada consultada sin esos datos', () => {
+  const message = buildLocationShareMessage({
+    kardex: 'K-123',
+    latitude: '19.432608',
+    longitude: '-99.133209',
+  })
+
+  assert.match(message, /Geo Vista/)
+  assert.match(message, /Kardex: K-123/)
+  assert.doesNotMatch(message, /Operación:|Técnico responsable:|Fecha y hora:/)
+  assert.match(message, /query=19\.432608%2C-99\.133209/)
+})
+
 test('prepara un File image/webp sin alterar los bytes del Blob original', async () => {
   const bytes = new Uint8Array([0x52, 0x49, 0x46, 0x46, 0x57, 0x45, 0x42, 0x50])
   const original = new Blob([bytes], { type: 'image/webp' })

@@ -5,6 +5,7 @@ import { useAuth } from '../auth/AuthContext'
 import { Button } from '../components/Button'
 import { Input } from '../components/Input'
 import { LocationPhoto } from '../components/LocationPhoto'
+import { ShareLocation } from '../components/ShareLocation'
 import { Skeleton, SkeletonCard } from '../components/Skeleton'
 import { UpdateLocation } from '../components/UpdateLocation'
 import { googleMapsLink } from '../services/maps'
@@ -163,6 +164,7 @@ export function LocationSearchPage() {
 
   if (!allowed) return <p>No tienes permiso para esta función.</p>
   const link = mapsLink(selected)
+  const latestPhotoUpdate = history.find((item) => item.fachada)
   const registrationRevision = revisionResult && revisionResult.id === selectedId ? revisionResult.revision : null
   const revisionError = revisionResult && revisionResult.id === selectedId ? revisionResult.error : ''
 
@@ -199,6 +201,18 @@ export function LocationSearchPage() {
           </div>
           {selected.registro_pendiente && <p role="status" className="alert alert-warning">Este registro está pendiente o requiere revisión. Contacta a un administrador si no tienes el borrador original.</p>}
           <LocationPhoto key={`${selected.id}-${photoRevision}`} locationId={selected.id} onVersion={setPhotoVersion} />
+            <ShareLocation
+              key={`${selected.id}-${photoRevision}`}
+              locationId={selected.id}
+              kardex={selected.kardex}
+              operation={latestPhotoUpdate ? 'actualización' : 'registro'}
+              technician={latestPhotoUpdate?.usuario ?? selected.creado_por_nombre}
+              occurredAt={latestPhotoUpdate?.fecha ?? selected.creado_en}
+              latitude={selected.latitud}
+              longitude={selected.longitud}
+              detailsReady={!historyLoading}
+              successMessage="Fotografía y ubicación actuales listas para compartir."
+            />
           {user && (hasPermission('ubicaciones.fotografia.editar') || hasPermission('ubicaciones.gps.editar')) && <UpdateLocation
             key={selected.id}
             userId={user.id}

@@ -5,9 +5,15 @@ import { buildLocationShareMessage, isShareCancellation, prepareLocationShareFil
 import { notifications } from '../services/notifications'
 import { Button } from './Button'
 
-type Props = LocationShareDetails & { locationId: number }
+type Props = LocationShareDetails & {
+  locationId: number
+  detailsReady?: boolean
+  successMessage?: string
+}
 
-export function ShareLocation({ locationId, ...details }: Props) {
+export function ShareLocation({
+  locationId, detailsReady = true, successMessage = 'Operación guardada correctamente.', ...details
+}: Props) {
   const [file, setFile] = useState<File | null>(null)
   const [loading, setLoading] = useState(true)
   const [loadError, setLoadError] = useState(false)
@@ -79,10 +85,10 @@ export function ShareLocation({ locationId, ...details }: Props) {
 
   return (
     <section className="space-y-3 rounded-xl border border-blue-200 bg-blue-50 p-4" aria-label="Compartir operación">
-      <p className="text-sm font-semibold text-slate-800">Operación guardada correctamente.</p>
-      <Button type="button" disabled={loading || loadError || !file} onClick={() => void share()}>
+      <p className="text-sm font-semibold text-slate-800">{successMessage}</p>
+      <Button type="button" disabled={loading || loadError || !file || !detailsReady} onClick={() => void share()}>
         <Share2 size={18} />
-        {loadError ? 'Foto no disponible' : loading ? 'Preparando foto WEBP...' : 'Compartir foto y ubicación'}
+        {loadError ? 'Foto no disponible' : loading ? 'Preparando foto WEBP...' : !detailsReady ? 'Cargando datos...' : 'Compartir foto y ubicación'}
       </Button>
       {loadError ? <>
           <p role="alert" className="text-sm text-slate-700">La operación se guardó correctamente. No se pudo cargar la foto para compartir.</p>
@@ -93,7 +99,7 @@ export function ShareLocation({ locationId, ...details }: Props) {
             setFallback(false)
             setAttempt((value) => value + 1)
           }}>Reintentar preparación</Button>
-        </> : fallback && file && <>
+        </> : fallback && file && detailsReady && <>
           <p className="text-sm text-slate-700">Este navegador no admite compartir archivos directamente. Descarga la foto y copia el mensaje para enviarlos juntos.</p>
           <div className="flex flex-wrap gap-2">
             <Button type="button" variant="secondary" onClick={download}><Download size={18} /> Descargar foto WEBP</Button>
