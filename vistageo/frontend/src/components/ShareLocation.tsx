@@ -3,6 +3,7 @@ import { Download, Share2, Copy } from 'lucide-react'
 import { apiPhoto } from '../api/client'
 import { buildLocationShareMessage, isShareCancellation, prepareLocationShareFile, type LocationShareDetails } from '../services/locationShare'
 import { notifications } from '../services/notifications'
+import { createRequestTimeout } from '../services/requestTimeout'
 import { Button } from './Button'
 
 type Props = LocationShareDetails & {
@@ -23,9 +24,10 @@ export function ShareLocation({
 
   useEffect(() => {
     const controller = new AbortController()
-    apiPhoto(`/ubicaciones/${locationId}/fotografia`, controller.signal)
+    const request = createRequestTimeout(controller.signal)
+    request.run(apiPhoto(`/ubicaciones/${locationId}/fotografia`, request.signal))
       .then(({ blob }) => {
-        if (controller.signal.aborted) return
+        if (request.signal.aborted) return
         const prepared = prepareLocationShareFile(blob, details.kardex)
         setFile(prepared)
         setFallback(!navigator.share || !navigator.canShare?.({ files: [prepared] }))
@@ -33,10 +35,18 @@ export function ShareLocation({
       .catch(() => {
         if (controller.signal.aborted) return
         setLoadError(true)
-        notifications.warning('La operación se guardó, pero no se pudo preparar la foto. Puedes reintentar.')
+        notifications.warning(request.didTimeout()
+          ? 'La foto está tardando demasiado. Comprueba tu conexión e inténtalo de nuevo.'
+          : 'No se pudo preparar la foto. Puedes reintentar.')
       })
-      .finally(() => { if (!controller.signal.aborted) setLoading(false) })
-    return () => controller.abort()
+      .finally(() => {
+        request.dispose()
+        if (!controller.signal.aborted) setLoading(false)
+      })
+    return () => {
+      controller.abort()
+      request.dispose()
+    }
   }, [attempt, details.kardex, locationId])
 
   const share = async () => {

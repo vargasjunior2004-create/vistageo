@@ -9,10 +9,17 @@ import { ShareLocation } from '../components/ShareLocation'
 import { Skeleton, SkeletonCard } from '../components/Skeleton'
 import { UpdateLocation } from '../components/UpdateLocation'
 import { googleMapsLink } from '../services/maps'
+import { createRequestTimeout } from '../services/requestTimeout'
 import type { Location, LocationRevision, LocationUpdateAudit } from '../types/api'
 
 const PAGE_SIZE = 25
 const DEBOUNCE_MS = 350
+const REQUEST_TIMEOUT_MESSAGE = 'La solicitud tardó demasiado. Comprueba tu conexión e inténtalo de nuevo.'
+
+function requestError(error: unknown, didTimeout: boolean, fallback: string): string {
+  if (didTimeout) return REQUEST_TIMEOUT_MESSAGE
+  return error instanceof Error ? error.message : fallback
+}
 
 function mapsLink(location: Location | null): string | null {
   if (!location) return null
@@ -61,6 +68,7 @@ export function LocationSearchPage() {
   const [photoVersion, setPhotoVersion] = useState<string | null>(null)
   const [photoRevision, setPhotoRevision] = useState(0)
   const controllerRef = useRef<AbortController | null>(null)
+  const moreHistoryControllerRef = useRef<AbortController | null>(null)
   const sentinel = useRef<HTMLDivElement>(null)
   const detail = useRef<HTMLElement>(null)
   const selectedId = selected?.id
@@ -70,19 +78,23 @@ export function LocationSearchPage() {
     const controller = new AbortController()
     controllerRef.current = controller
     const timer = window.setTimeout(() => {
+      const request = createRequestTimeout(controller.signal)
       const params = new URLSearchParams({
         kardex_contiene: query, limit: String(PAGE_SIZE + 1), offset: String(page * PAGE_SIZE),
       })
-      apiRequest<Location[]>(`/ubicaciones?${params}`, { signal: controller.signal, activity: page === 0 })
+      request.run(apiRequest<Location[]>(`/ubicaciones?${params}`, { signal: request.signal, activity: page === 0 }))
         .then((items) => {
-          if (controller.signal.aborted) return
+          if (request.signal.aborted) return
           setResults((previous) => page === 0 ? items.slice(0, PAGE_SIZE) : [...previous, ...items.slice(0, PAGE_SIZE)])
           setHasMore(items.length > PAGE_SIZE)
         })
         .catch((err: unknown) => {
-          if (!controller.signal.aborted) setError(err instanceof Error ? err.message : 'No se pudo buscar el kardex.')
+          if (!controller.signal.aborted) setError(requestError(err, request.didTimeout(), 'No se pudo buscar el kardex.'))
         })
-        .finally(() => { if (!controller.signal.aborted) setLoading(false) })
+        .finally(() => {
+          request.dispose()
+          if (!controller.signal.aborted) setLoading(false)
+        })
     }, page === 0 ? DEBOUNCE_MS : 0)
     return () => {
       window.clearTimeout(timer)
@@ -112,28 +124,48 @@ export function LocationSearchPage() {
   useEffect(() => {
     if (selectedId === undefined) return
     const controller = new AbortController()
-    apiRequest<LocationUpdateAudit[]>(`/ubicaciones/${selectedId}/actualizaciones?limit=26`, { signal: controller.signal, activity: true })
+    const request = createRequestTimeout(controller.signal)
+    request.run(apiRequest<LocationUpdateAudit[]>(`/ubicaciones/${selectedId}/actualizaciones?limit=26`, { signal: request.signal, activity: true }))
       .then((items) => {
-        if (controller.signal.aborted) return
+        if (request.signal.aborted) return
         setHistory(items.slice(0, 25))
         setHistoryMore(items.length > 25)
       })
       .catch((err: unknown) => {
-        if (!controller.signal.aborted) setHistoryError(err instanceof Error ? err.message : 'No se pudo cargar el historial.')
+        if (!controller.signal.aborted) setHistoryError(requestError(err, request.didTimeout(), 'No se pudo cargar el historial.'))
       })
-      .finally(() => { if (!controller.signal.aborted) setHistoryLoading(false) })
-    return () => controller.abort()
+      .finally(() => {
+        request.dispose()
+        if (!controller.signal.aborted) setHistoryLoading(false)
+      })
+    return () => {
+      controller.abort()
+      request.dispose()
+    }
   }, [selectedId, photoRevision])
+
+  useEffect(() => () => moreHistoryControllerRef.current?.abort(), [])
 
   useEffect(() => {
     if (selectedId === undefined || !selected?.revision_actual_id) return
     const controller = new AbortController()
+    const request = createRequestTimeout(controller.signal)
     setRevisionLoadingId(selectedId)
-    apiRequest<LocationRevision[]>(`/ubicaciones/${selectedId}/revisiones?revision_id=${selected.revision_actual_id}`, { signal: controller.signal })
-      .then((items) => { if (!controller.signal.aborted) setRevisionResult({ id: selectedId, revision: items[0] ?? null, error: '' }) })
-      .catch((err: unknown) => { if (!controller.signal.aborted) setRevisionResult({ id: selectedId, revision: null, error: err instanceof Error ? err.message : 'No se pudo consultar la revisión.' }) })
-      .finally(() => { if (!controller.signal.aborted) setRevisionLoadingId(null) })
-    return () => controller.abort()
+    request.run(apiRequest<LocationRevision[]>(`/ubicaciones/${selectedId}/revisiones?revision_id=${selected.revision_actual_id}`, { signal: request.signal }))
+      .then((items) => { if (!request.signal.aborted) setRevisionResult({ id: selectedId, revision: items[0] ?? null, error: '' }) })
+      .catch((err: unknown) => {
+        if (!controller.signal.aborted) {
+          setRevisionResult({ id: selectedId, revision: null, error: requestError(err, request.didTimeout(), 'No se pudo consultar la revisión.') })
+        }
+      })
+      .finally(() => {
+        request.dispose()
+        if (!controller.signal.aborted) setRevisionLoadingId(null)
+      })
+    return () => {
+      controller.abort()
+      request.dispose()
+    }
   }, [selectedId, selected?.revision_actual_id])
 
   const refreshLocation = async (locationId: number) => {
@@ -141,25 +173,42 @@ export function LocationSearchPage() {
     setHistoryLoading(true)
     setHistoryError('')
     setPhotoRevision((value) => value + 1)
+    const controller = new AbortController()
+    const request = createRequestTimeout(controller.signal)
     try {
-      const current = await apiRequest<Location>(`/ubicaciones/${locationId}`)
+      const current = await request.run(apiRequest<Location>(`/ubicaciones/${locationId}`, { signal: request.signal }))
       setSelected((previous) => previous?.id === locationId ? { ...current, registro_pendiente: previous.registro_pendiente } : previous)
     } catch (err) {
-      setHistoryError(err instanceof Error ? err.message : 'No se pudo actualizar la ficha.')
+      setHistoryError(requestError(err, request.didTimeout(), 'No se pudo actualizar la ficha.'))
+    } finally {
+      request.dispose()
     }
   }
 
   const moreHistory = async () => {
     if (!selected) return
+    moreHistoryControllerRef.current?.abort()
+    const controller = new AbortController()
+    moreHistoryControllerRef.current = controller
+    const request = createRequestTimeout(controller.signal)
     setHistoryLoading(true)
     setHistoryError('')
     try {
-      const rows = await apiRequest<LocationUpdateAudit[]>(`/ubicaciones/${selected.id}/actualizaciones?limit=26&offset=${history.length}`)
+      const rows = await request.run(apiRequest<LocationUpdateAudit[]>(
+        `/ubicaciones/${selected.id}/actualizaciones?limit=26&offset=${history.length}`,
+        { signal: request.signal },
+      ))
       setHistory((previous) => [...previous, ...rows.slice(0, 25)])
       setHistoryMore(rows.length > 25)
     } catch (err) {
-      setHistoryError(err instanceof Error ? err.message : 'No se pudo cargar el historial.')
-    } finally { setHistoryLoading(false) }
+      if (!controller.signal.aborted) {
+        setHistoryError(requestError(err, request.didTimeout(), 'No se pudo cargar el historial.'))
+      }
+    } finally {
+      request.dispose()
+      if (!controller.signal.aborted) setHistoryLoading(false)
+      if (moreHistoryControllerRef.current === controller) moreHistoryControllerRef.current = null
+    }
   }
 
   if (!allowed) return <p>No tienes permiso para esta función.</p>
@@ -191,7 +240,10 @@ export function LocationSearchPage() {
       </div>
       {selected ? (
         <section ref={detail} tabIndex={-1} className="surface-panel space-y-4 p-5 outline-none">
-          <button type="button" className="text-sm font-semibold text-blue-700 focus-visible:outline-2 focus-visible:outline-offset-2" onClick={() => setSelected(null)}>← Volver a coincidencias</button>
+          <button type="button" className="text-sm font-semibold text-blue-700 focus-visible:outline-2 focus-visible:outline-offset-2" onClick={() => {
+            moreHistoryControllerRef.current?.abort()
+            setSelected(null)
+          }}>← Volver a coincidencias</button>
           <div>
             <p className="text-xs font-medium text-slate-600">Kardex · Ubicación #{selected.id}</p>
             <h2 className="mt-1 break-all whitespace-pre-wrap text-xl font-medium text-slate-900">{selected.kardex}</h2>
@@ -264,6 +316,7 @@ export function LocationSearchPage() {
             {results.map((location) => (
               <li key={location.id}>
                 <button type="button" onClick={() => {
+                  moreHistoryControllerRef.current?.abort()
                   setHistory([])
                   setHistoryError('')
                   setHistoryLoading(true)
