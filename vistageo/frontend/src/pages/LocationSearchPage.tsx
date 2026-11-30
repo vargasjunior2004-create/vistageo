@@ -198,7 +198,12 @@ export function LocationSearchPage() {
             <p className="text-sm text-slate-600">Fecha de registro: {selected.creado_en ? new Date(selected.creado_en).toLocaleString() : 'Desconocida'}</p>
           </div>
           {selected.registro_pendiente && <p role="status" className="alert alert-warning">Este registro está pendiente o requiere revisión. Contacta a un administrador si no tienes el borrador original.</p>}
-          <LocationPhoto key={`${selected.id}-${photoRevision}`} locationId={selected.id} onVersion={setPhotoVersion} />
+          <LocationPhoto
+            key={`${selected.id}-${photoRevision}`}
+            locationId={selected.id}
+            onVersion={setPhotoVersion}
+            downloadKardex={selected.kardex}
+          />
           {user && (hasPermission('ubicaciones.fotografia.editar') || hasPermission('ubicaciones.gps.editar')) && <UpdateLocation
             key={selected.id}
             userId={user.id}
