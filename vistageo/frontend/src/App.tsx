@@ -1,5 +1,6 @@
 import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom'
-import { AuthProvider } from './auth/AuthContext'
+import { AuthProvider, useAuth } from './auth/AuthContext'
+import { canUseLocalJornada } from './auth/localJornada'
 import { ProtectedRoute } from './auth/ProtectedRoute'
 import { Layout } from './components/Layout'
 import { ChangePasswordPage } from './pages/ChangePasswordPage'
@@ -16,10 +17,13 @@ import { JornadaPage } from './pages/JornadaPage'
 import { UpdateReasonsPage } from './pages/UpdateReasonsPage'
 
 function LocalJornada({ mode }: { mode: 'camera' | 'gallery' }) {
-  if (localStorage.getItem('vistageo_jornada_habilitada') !== 'true') {
-    return <div className="p-6">Inicia sesión con conexión al menos una vez para activar las fotos locales. <a href="/login">Iniciar sesión</a></div>
-  }
-  return <Layout local><JornadaPage mode={mode} /></Layout>
+  const { user } = useAuth()
+
+  if (!user) return <Navigate to="/login" replace />
+  if (user.must_change_password) return <Navigate to="/cambiar-contrasena" replace />
+  if (!canUseLocalJornada(user)) return <Navigate to="/" replace />
+
+  return <Layout local><JornadaPage mode={mode} userId={user.id} /></Layout>
 }
 
 export default function App() {
@@ -28,8 +32,8 @@ export default function App() {
       <BrowserRouter>
         <Routes>
           <Route path="/login" element={<LoginPage />} />
-          <Route path="/jornada/camara" element={<LocalJornada mode="camera" />} />
-          <Route path="/jornada/fotos" element={<LocalJornada mode="gallery" />} />
+          <Route path="/jornada/camara" element={<ProtectedRoute><LocalJornada mode="camera" /></ProtectedRoute>} />
+          <Route path="/jornada/fotos" element={<ProtectedRoute><LocalJornada mode="gallery" /></ProtectedRoute>} />
           <Route
             path="/cambiar-contrasena"
             element={

@@ -18,12 +18,6 @@ type AuthState = {
 
 const AuthContext = createContext<AuthState | null>(null)
 
-function enableLocalJornada(user: SessionUser) {
-  if (!user.must_change_password && ['ADMINISTRADOR', 'GERENCIA', 'GERENTE', 'JEFE COMERCIAL', 'TECNICO', 'CAJERO', 'CALL CENTER'].includes(user.role_name)) {
-    localStorage.setItem('vistageo_jornada_habilitada', 'true')
-  }
-}
-
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [user, setUser] = useState<SessionUser | null>(null)
   const [loading, setLoading] = useState(true)
@@ -33,6 +27,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const clearSession = useCallback((changed = false) => {
     clearTokens()
+    localStorage.removeItem('vistageo_jornada_habilitada')
     setUser(null)
     setError(null)
     setPasswordChanged(changed)
@@ -67,12 +62,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         setTokens(refreshed.access_token, refreshed.refresh_token ?? getRefreshToken())
       }
       const me = await apiRequest<SessionUser>('/auth/me')
-      enableLocalJornada(me)
       setUser(me)
     } catch (err) {
       setUser(null)
       if (err instanceof Error && 'status' in err && (err as { status?: number }).status === 401) {
         clearTokens()
+        localStorage.removeItem('vistageo_jornada_habilitada')
         setSessionExpired(true)
       } else {
         setError(err instanceof Error ? err.message : 'No se pudo verificar la sesión')
@@ -94,7 +89,6 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     })
     setTokens(result.access_token, result.refresh_token ?? null)
     const me = await apiRequest<SessionUser>('/auth/me')
-    enableLocalJornada(me)
     setUser(me)
     setError(null)
     setPasswordChanged(false)

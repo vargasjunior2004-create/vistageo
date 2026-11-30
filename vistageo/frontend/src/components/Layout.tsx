@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { Link, NavLink, useNavigate } from 'react-router-dom'
 import { useAuth } from '../auth/AuthContext'
+import { canUseLocalJornada } from '../auth/localJornada'
 import { Icon, type IconName } from './Icon'
 
 type NavItem = { to: string; label: string; icon: IconName; enabled: boolean }
@@ -16,7 +17,7 @@ export function Layout({ children, local = false }: { children: React.ReactNode;
   const sidebar = useRef<HTMLElement>(null)
 
   const permissionManager = ['ADMINISTRADOR', 'GERENCIA', 'GERENTE', 'JEFE COMERCIAL', 'JEFE OPERATIVO'].includes(user?.role_name ?? '')
-  const fieldRole = ['ADMINISTRADOR', 'GERENCIA', 'GERENTE', 'JEFE COMERCIAL', 'TECNICO', 'CAJERO', 'CALL CENTER'].includes(user?.role_name ?? '')
+  const fieldRole = canUseLocalJornada(user)
   const work: NavItem[] = [
     { to: '/', label: 'Inicio', icon: 'home', enabled: true },
     { to: '/registrar-ubicacion', label: 'Registrar ubicación', icon: 'register', enabled: hasPermission('ubicaciones.registrar') },

@@ -1,12 +1,13 @@
 import { Link } from 'react-router-dom'
 import { useAuth } from '../auth/AuthContext'
+import { canUseLocalJornada } from '../auth/localJornada'
 import { Icon, type IconName } from '../components/Icon'
 
 type Action = { to: string; title: string; description: string; icon: IconName; enabled: boolean }
 
 export function DashboardPage() {
   const { user, hasPermission } = useAuth()
-  const fieldRole = ['ADMINISTRADOR', 'GERENCIA', 'GERENTE', 'JEFE COMERCIAL', 'TECNICO', 'CAJERO', 'CALL CENTER'].includes(user?.role_name ?? '')
+  const fieldRole = canUseLocalJornada(user)
   const groups: { title: string; description: string; actions: Action[] }[] = [
     {
       title: 'Ubicaciones',

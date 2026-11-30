@@ -1,5 +1,6 @@
 export type JornadaPhoto = {
   id: string
+  userId?: number
   createdAt: number
   blob: Blob
 }
@@ -40,6 +41,10 @@ export type LocationUpdateDraft = { body: LocationUpdateBody; legacy: boolean }
 
 const database = 'vistageo-local'
 
+export function filterPhotosForUser(photos: JornadaPhoto[], userId: number): JornadaPhoto[] {
+  return photos.filter((photo) => photo.userId === userId)
+}
+
 function openDatabase(): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
     const request = indexedDB.open(database, 1)
@@ -66,21 +71,27 @@ async function transaction<T>(
   })
 }
 
-export function listPhotos(): Promise<JornadaPhoto[]> {
-  return transaction('jornada', 'readonly', (store) => store.getAll())
+export async function listPhotos(userId: number): Promise<JornadaPhoto[]> {
+  const photos = await transaction('jornada', 'readonly', (store) => store.getAll())
+  return filterPhotosForUser(photos, userId)
 }
 
-export async function savePhoto(blob: Blob): Promise<void> {
-  const photo: JornadaPhoto = { id: crypto.randomUUID(), createdAt: Date.now(), blob }
+export async function savePhoto(userId: number, blob: Blob): Promise<void> {
+  const photo: JornadaPhoto = { id: crypto.randomUUID(), userId, createdAt: Date.now(), blob }
   await transaction('jornada', 'readwrite', (store) => store.add(photo))
 }
 
-export async function deletePhotos(ids: string[]): Promise<void> {
+export async function deletePhotos(userId: number, ids: string[]): Promise<void> {
   const db = await openDatabase()
   await new Promise<void>((resolve, reject) => {
     const tx = db.transaction('jornada', 'readwrite')
     const store = tx.objectStore('jornada')
-    ids.forEach((id) => store.delete(id))
+    ids.forEach((id) => {
+      const request = store.get(id)
+      request.onsuccess = () => {
+        if (request.result?.userId === userId) store.delete(id)
+      }
+    })
     tx.oncomplete = () => { db.close(); resolve() }
     tx.onabort = () => { db.close(); reject(new Error('No se pudieron eliminar las fotografías')) }
     tx.onerror = () => { db.close(); reject(new Error('Error de almacenamiento local')) }
