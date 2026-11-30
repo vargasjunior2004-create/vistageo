@@ -5,6 +5,7 @@ import {
   type LocationUpdateBody, type LocationUpdateDraft, type PhotoReplacementDraft,
 } from '../services/localPhotos'
 import { encodeOfficialPhoto } from '../services/officialPhoto'
+import { createRequestTimeout } from '../services/requestTimeout'
 import type { Location, UpdateReason } from '../types/api'
 import { Button } from './Button'
 import { CameraInput } from './CameraInput'
@@ -27,6 +28,7 @@ export function UpdateLocation({ userId, location, photoVersion, canPhoto, canGp
   const [legacy, setLegacy] = useState<PhotoReplacementDraft | null>(null)
   const [loading, setLoading] = useState(true)
   const [draftsUnavailable, setDraftsUnavailable] = useState(false)
+  const [draftCheckAttempt, setDraftCheckAttempt] = useState(0)
   const [canDiscard, setCanDiscard] = useState(false)
   const [editing, setEditing] = useState(false)
   const [reasons, setReasons] = useState<UpdateReason[]>([])
@@ -41,13 +43,30 @@ export function UpdateLocation({ userId, location, photoVersion, canPhoto, canGp
   const [message, setMessage] = useState('')
 
   useEffect(() => {
-    let active = true
-    Promise.all([getUpdateDraft(userId, location.id), getPhotoDraft(userId, location.id)])
-      .then(([saved, old]) => { if (active) { setDraft(saved ?? null); setLegacy(old ?? null) } })
-      .catch((err: unknown) => { if (active) { setDraftsUnavailable(true); setError(err instanceof Error ? err.message : 'No se pudieron consultar los borradores.') } })
-      .finally(() => { if (active) setLoading(false) })
-    return () => { active = false }
-  }, [userId, location.id])
+    const controller = new AbortController()
+    const request = createRequestTimeout(controller.signal)
+    request.run(Promise.all([getUpdateDraft(userId, location.id), getPhotoDraft(userId, location.id)]))
+      .then(([saved, old]) => {
+        if (request.signal.aborted) return
+        setDraft(saved ?? null)
+        setLegacy(old ?? null)
+      })
+      .catch((err: unknown) => {
+        if (controller.signal.aborted) return
+        setDraftsUnavailable(true)
+        setError(request.didTimeout()
+          ? 'La comprobación de actualizaciones pendientes tardó demasiado. Reintenta.'
+          : err instanceof Error ? err.message : 'No se pudieron consultar los borradores.')
+      })
+      .finally(() => {
+        request.dispose()
+        if (!controller.signal.aborted) setLoading(false)
+      })
+    return () => {
+      controller.abort()
+      request.dispose()
+    }
+  }, [userId, location.id, draftCheckAttempt])
 
   const open = async () => {
     setError('')
@@ -152,7 +171,15 @@ export function UpdateLocation({ userId, location, photoVersion, canPhoto, canGp
   }
 
   if (loading) return <div role="status" aria-label="Comprobando actualizaciones pendientes"><SkeletonText lines={2} /></div>
-  if (draftsUnavailable) return <p role="alert" className="alert alert-error">{error}</p>
+  if (draftsUnavailable) return <div role="alert" className="alert alert-error space-y-2">
+    <p>{error}</p>
+    <Button type="button" variant="secondary" onClick={() => {
+      setLoading(true)
+      setDraftsUnavailable(false)
+      setError('')
+      setDraftCheckAttempt((attempt) => attempt + 1)
+    }}>Reintentar comprobación</Button>
+  </div>
   return <section className="space-y-3 border-t border-slate-100 pt-4">
     {message && <p role="status" className="alert alert-info">{message}</p>}
     {error && <p role="alert" className="alert alert-error">{error}</p>}
