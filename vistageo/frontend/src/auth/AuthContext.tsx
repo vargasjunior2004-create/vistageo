@@ -1,4 +1,4 @@
-import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react'
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { apiRequest, clearTokens, getAccessToken, getRefreshToken, setTokens } from '../api/client'
 import type { SessionUser } from '../types/api'
 
@@ -30,6 +30,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [error, setError] = useState<string | null>(null)
   const [passwordChanged, setPasswordChanged] = useState(false)
   const [sessionExpired, setSessionExpired] = useState(false)
+  const refreshPromise = useRef<Promise<void> | null>(null)
 
   const clearSession = useCallback((changed = false) => {
     clearTokens()
@@ -48,38 +49,46 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     return () => window.removeEventListener('vistageo:session-expired', expire)
   }, [clearSession])
 
-  const refresh = useCallback(async () => {
-    setError(null)
-    const hasRefresh = !!getRefreshToken()
-    const hasAccess = !!getAccessToken()
-    if (!hasRefresh && !hasAccess) {
-      setUser(null)
-      setLoading(false)
-      return
-    }
-    try {
-      if (hasRefresh && !hasAccess) {
-        const refreshed = await apiRequest<{ access_token: string; refresh_token?: string }>('/auth/refresh', {
-          method: 'POST',
-          body: { refresh_token: getRefreshToken() },
-          activity: false,
-        })
-        setTokens(refreshed.access_token, refreshed.refresh_token ?? getRefreshToken())
+  const refresh = useCallback((): Promise<void> => {
+    if (refreshPromise.current) return refreshPromise.current
+    const pending = (async () => {
+      setError(null)
+      const hasRefresh = !!getRefreshToken()
+      const hasAccess = !!getAccessToken()
+      if (!hasRefresh && !hasAccess) {
+        setUser(null)
+        setLoading(false)
+        return
       }
-      const me = await apiRequest<SessionUser>('/auth/me')
-      enableLocalJornada(me)
-      setUser(me)
-    } catch (err) {
-      setUser(null)
-      if (err instanceof Error && 'status' in err && (err as { status?: number }).status === 401) {
-        clearTokens()
-        setSessionExpired(true)
-      } else {
-        setError(err instanceof Error ? err.message : 'No se pudo verificar la sesión')
+      try {
+        if (hasRefresh && !hasAccess) {
+          const refreshed = await apiRequest<{ access_token: string; refresh_token?: string }>('/auth/refresh', {
+            method: 'POST',
+            body: { refresh_token: getRefreshToken() },
+            activity: false,
+          })
+          setTokens(refreshed.access_token, refreshed.refresh_token ?? getRefreshToken())
+        }
+        const me = await apiRequest<SessionUser>('/auth/me')
+        enableLocalJornada(me)
+        setUser(me)
+      } catch (err) {
+        setUser(null)
+        if (err instanceof Error && 'status' in err && (err as { status?: number }).status === 401) {
+          clearTokens()
+          setSessionExpired(true)
+        } else {
+          setError(err instanceof Error ? err.message : 'No se pudo verificar la sesión')
+        }
+      } finally {
+        setLoading(false)
       }
-    } finally {
-      setLoading(false)
-    }
+    })()
+    refreshPromise.current = pending
+    void pending.finally(() => {
+      if (refreshPromise.current === pending) refreshPromise.current = null
+    })
+    return pending
   }, [])
 
   useEffect(() => {

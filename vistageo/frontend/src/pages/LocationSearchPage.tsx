@@ -4,7 +4,7 @@ import { apiRequest } from '../api/client'
 import { useAuth } from '../auth/AuthContext'
 import { Button } from '../components/Button'
 import { Input } from '../components/Input'
-import { LocationPhoto } from '../components/LocationPhoto'
+import { LocationPhoto, type LocationPhotoResource } from '../components/LocationPhoto'
 import { ShareLocation } from '../components/ShareLocation'
 import { Skeleton, SkeletonCard } from '../components/Skeleton'
 import { UpdateLocation } from '../components/UpdateLocation'
@@ -67,6 +67,8 @@ export function LocationSearchPage() {
   const [revisionLoadingId, setRevisionLoadingId] = useState<number | null>(null)
   const [photoVersion, setPhotoVersion] = useState<string | null>(null)
   const [photoRevision, setPhotoRevision] = useState(0)
+  const [photoRetry, setPhotoRetry] = useState(0)
+  const [photoResource, setPhotoResource] = useState<LocationPhotoResource>({ status: 'loading', blob: null })
   const controllerRef = useRef<AbortController | null>(null)
   const moreHistoryControllerRef = useRef<AbortController | null>(null)
   const sentinel = useRef<HTMLDivElement>(null)
@@ -170,6 +172,7 @@ export function LocationSearchPage() {
 
   const refreshLocation = async (locationId: number) => {
     setPhotoVersion(null)
+    setPhotoResource({ status: 'loading', blob: null })
     setHistoryLoading(true)
     setHistoryError('')
     setPhotoRevision((value) => value + 1)
@@ -183,6 +186,12 @@ export function LocationSearchPage() {
     } finally {
       request.dispose()
     }
+  }
+
+  const retryPhoto = () => {
+    setPhotoVersion(null)
+    setPhotoResource({ status: 'loading', blob: null })
+    setPhotoRetry((value) => value + 1)
   }
 
   const moreHistory = async () => {
@@ -252,10 +261,16 @@ export function LocationSearchPage() {
             <p className="text-sm text-slate-600">Fecha de registro: {selected.creado_en ? new Date(selected.creado_en).toLocaleString() : 'Desconocida'}</p>
           </div>
           {selected.registro_pendiente && <p role="status" className="alert alert-warning">Este registro está pendiente o requiere revisión. Contacta a un administrador si no tienes el borrador original.</p>}
-          <LocationPhoto key={`${selected.id}-${photoRevision}`} locationId={selected.id} onVersion={setPhotoVersion} />
+          <LocationPhoto
+            key={`${selected.id}-${photoRevision}-${photoRetry}`}
+            locationId={selected.id}
+            onVersion={setPhotoVersion}
+            onResourceChange={setPhotoResource}
+          />
             <ShareLocation
-              key={`${selected.id}-${photoRevision}`}
-              locationId={selected.id}
+              key={`${selected.id}-${photoRevision}-${photoRetry}`}
+              photo={photoResource}
+              onRetryPhoto={retryPhoto}
               kardex={selected.kardex}
               operation={latestPhotoUpdate ? 'actualización' : 'registro'}
               technician={latestPhotoUpdate?.usuario ?? selected.creado_por_nombre}
@@ -320,6 +335,7 @@ export function LocationSearchPage() {
                   setHistoryError('')
                   setHistoryLoading(true)
                   setPhotoVersion(null)
+                  setPhotoResource({ status: 'loading', blob: null })
                   setSelected(location)
                 }} className="flex w-full items-center gap-4 rounded-xl border border-slate-200 bg-white p-3 text-left transition-colors duration-150 hover:bg-slate-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-700">
                   <span className="min-w-0 flex-1">

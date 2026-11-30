@@ -1,58 +1,39 @@
-import { useEffect, useState } from 'react'
+import { useMemo, useState } from 'react'
 import { Download, Share2, Copy } from 'lucide-react'
-import { apiPhoto } from '../api/client'
 import { buildLocationShareMessage, isShareCancellation, prepareLocationShareFile, type LocationShareDetails } from '../services/locationShare'
 import { notifications } from '../services/notifications'
-import { createRequestTimeout } from '../services/requestTimeout'
 import { Button } from './Button'
+import type { LocationPhotoResource } from './LocationPhoto'
 
 type Props = LocationShareDetails & {
-  locationId: number
+  photo: LocationPhotoResource
+  onRetryPhoto: () => void
   detailsReady?: boolean
   successMessage?: string
 }
 
 export function ShareLocation({
-  locationId, detailsReady = true, successMessage = 'Operación guardada correctamente.', ...details
+  photo, onRetryPhoto, detailsReady = true, successMessage = 'Operación guardada correctamente.', ...details
 }: Props) {
-  const [file, setFile] = useState<File | null>(null)
-  const [loading, setLoading] = useState(true)
-  const [loadError, setLoadError] = useState(false)
-  const [fallback, setFallback] = useState(false)
-  const [attempt, setAttempt] = useState(0)
-  const message = buildLocationShareMessage(details)
-
-  useEffect(() => {
-    const controller = new AbortController()
-    const request = createRequestTimeout(controller.signal)
-    request.run(apiPhoto(`/ubicaciones/${locationId}/fotografia`, request.signal))
-      .then(({ blob }) => {
-        if (request.signal.aborted) return
-        const prepared = prepareLocationShareFile(blob, details.kardex)
-        setFile(prepared)
-        setFallback(!navigator.share || !navigator.canShare?.({ files: [prepared] }))
-      })
-      .catch(() => {
-        if (controller.signal.aborted) return
-        setLoadError(true)
-        notifications.warning(request.didTimeout()
-          ? 'La foto está tardando demasiado. Comprueba tu conexión e inténtalo de nuevo.'
-          : 'No se pudo preparar la foto. Puedes reintentar.')
-      })
-      .finally(() => {
-        request.dispose()
-        if (!controller.signal.aborted) setLoading(false)
-      })
-    return () => {
-      controller.abort()
-      request.dispose()
+  const [fallbackBlob, setFallbackBlob] = useState<Blob | null>(null)
+  const { file, preparationError } = useMemo(() => {
+    if (photo.status !== 'ready') return { file: null, preparationError: false }
+    try {
+      return { file: prepareLocationShareFile(photo.blob, details.kardex), preparationError: false }
+    } catch {
+      return { file: null, preparationError: true }
     }
-  }, [attempt, details.kardex, locationId])
+  }, [details.kardex, photo])
+  const loading = photo.status === 'loading'
+  const loadError = photo.status === 'error' || preparationError
+  const canShareFiles = !!file && !!navigator.share && !!navigator.canShare?.({ files: [file] })
+  const fallback = !!file && (!canShareFiles || fallbackBlob === photo.blob)
+  const message = buildLocationShareMessage(details)
 
   const share = async () => {
     if (!file) return
     if (!navigator.share || !navigator.canShare?.({ files: [file] })) {
-      setFallback(true)
+      setFallbackBlob(photo.status === 'ready' ? photo.blob : null)
       notifications.info('Este navegador no permite compartir archivos directamente. Usa las opciones de descarga y copia.')
       return
     }
@@ -63,7 +44,7 @@ export function ShareLocation({
       if (isShareCancellation(error)) {
         notifications.info('Compartir cancelado. La operación sigue guardada.')
       } else {
-        setFallback(true)
+        setFallbackBlob(photo.status === 'ready' ? photo.blob : null)
         notifications.warning('No se pudo completar el envío. Puedes descargar la foto o copiar el mensaje.')
       }
     }
@@ -101,14 +82,10 @@ export function ShareLocation({
         {loadError ? 'Foto no disponible' : loading ? 'Preparando foto WEBP...' : !detailsReady ? 'Cargando datos...' : 'Compartir foto y ubicación'}
       </Button>
       {loadError ? <>
-          <p role="alert" className="text-sm text-slate-700">La operación se guardó correctamente. No se pudo cargar la foto para compartir.</p>
-          <Button type="button" variant="secondary" onClick={() => {
-            setLoading(true)
-            setLoadError(false)
-            setFile(null)
-            setFallback(false)
-            setAttempt((value) => value + 1)
-          }}>Reintentar preparación</Button>
+          <p role="alert" className="text-sm text-slate-700">
+            {photo.status === 'error' ? photo.message : 'No se pudo preparar la foto para compartir.'}
+          </p>
+          {((photo.status === 'error' && photo.canRetry) || preparationError) && <Button type="button" variant="secondary" onClick={onRetryPhoto}>Reintentar preparación</Button>}
         </> : fallback && file && detailsReady && <>
           <p className="text-sm text-slate-700">Este navegador no admite compartir archivos directamente. Descarga la foto y copia el mensaje para enviarlos juntos.</p>
           <div className="flex flex-wrap gap-2">
