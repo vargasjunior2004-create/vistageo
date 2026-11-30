@@ -224,8 +224,8 @@ class LocationUpdate(RequestModel):
     def valid_changes(self) -> Self:
         if (self.latitud is None) != (self.longitud is None):
             raise ValueError("Latitud y longitud deben indicarse juntas")
-        if (self.fotografia_base64 is None) != (self.foto_version is None):
-            raise ValueError("La fotografía requiere su versión")
+        if self.fotografia_base64 is None and self.foto_version is not None:
+            raise ValueError("La versión requiere una fotografía")
         if self.latitud is None and self.fotografia_base64 is None:
             raise ValueError("Selecciona una fotografía o coordenadas")
         if self.latitud is None and (self.precision_metros is not None or self.capturado_en is not None):

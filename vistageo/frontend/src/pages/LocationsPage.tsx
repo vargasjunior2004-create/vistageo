@@ -25,8 +25,11 @@ export function LocationsPage() {
   const [offset, setOffset] = useState(0)
   const [hasNext, setHasNext] = useState(false)
   const deliberateLoad = useRef(false)
-  const [photoVersion, setPhotoVersion] = useState<string | null>(null)
+  const [photoAvailability, setPhotoAvailability] = useState<{ locationId: number; version: string | null; exists: boolean | null } | null>(null)
   const [photoRevision, setPhotoRevision] = useState(0)
+  const updatePhotoAvailability = useCallback((locationId: number, version: string | null, exists: boolean | null) => {
+    setPhotoAvailability({ locationId, version, exists })
+  }, [])
 
   const load = useCallback(async (signal?: AbortSignal, activity = false) => {
     setLoading(true)
@@ -82,7 +85,7 @@ export function LocationsPage() {
   }, [selected, revisionVersion])
 
   const refreshSelected = async (id: number) => {
-    setPhotoVersion(null)
+    setPhotoAvailability({ locationId: id, version: null, exists: null })
     setPhotoRevision((value) => value + 1)
     try {
       const current = await apiRequest<Location>(`/ubicaciones/${id}`)
@@ -115,7 +118,7 @@ export function LocationsPage() {
           {locations.length === 0 && !error ? <p className="empty-state col-span-full">No se encontraron ubicaciones.</p> : locations.map((loc) => (
             <button
               key={loc.id}
-              onClick={() => { setPhotoVersion(null); setSelected(loc) }}
+              onClick={() => { setPhotoAvailability(null); setSelected(loc) }}
               className={`rounded-xl border p-4 text-left transition-colors duration-150 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-action ${selected?.id === loc.id ? 'border-action bg-blue-50' : 'border-border bg-surface hover:bg-background'}`}
             >
               <p className="font-semibold text-slate-900">#{loc.id}</p>
@@ -134,11 +137,13 @@ export function LocationsPage() {
       {selected && (
         <div className="surface-panel space-y-3 p-5">
           <h2 className="font-semibold">Ubicación de {selected.kardex}</h2>
-          <LocationPhoto key={`${selected.id}-${photoRevision}`} locationId={selected.id} onVersion={setPhotoVersion} />
+          <LocationPhoto key={`${selected.id}-${photoRevision}`} locationId={selected.id} onVersion={updatePhotoAvailability} />
           <p className="text-sm text-slate-600">Coordenadas vigentes: {selected.latitud ?? '—'}, {selected.longitud ?? '—'} {selected.url_gps ?? ''}</p>
           <p className="text-sm text-slate-600">Origen vigente: {selected.metodo_coordenadas === 'GPS_DISPOSITIVO' ? 'GPS del dispositivo' : selected.metodo_coordenadas === 'ENLACE_COMPARTIDO' ? 'Enlace compartido' : 'Desconocido'}</p>
           <p className="text-sm text-slate-600">Precisión estimada: {selected.precision_metros === null ? 'No disponible' : `${selected.precision_metros} m`}</p>
-          {user && <UpdateLocation key={selected.id} userId={user.id} location={selected} photoVersion={photoVersion}
+          {user && <UpdateLocation key={selected.id} userId={user.id} location={selected}
+            photoVersion={photoAvailability?.locationId === selected.id ? photoAvailability.version : null}
+            photoExists={photoAvailability?.locationId === selected.id ? photoAvailability.exists : null}
             canPhoto={hasPermission('ubicaciones.fotografia.editar')} canGps={hasPermission('ubicaciones.gps.editar')}
             onUpdated={() => void refreshSelected(selected.id)} />}
           <h3 className="font-semibold">Revisiones históricas</h3>

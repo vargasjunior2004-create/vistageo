@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { apiRequest } from '../api/client'
 import { useAuth } from '../auth/AuthContext'
@@ -12,6 +12,7 @@ import type { Location, LocationRevision, LocationUpdateAudit } from '../types/a
 
 const PAGE_SIZE = 25
 const DEBOUNCE_MS = 350
+type PhotoAvailability = { locationId: number; version: string | null; exists: boolean | null }
 
 function mapsLink(location: Location | null): string | null {
   if (!location) return null
@@ -57,12 +58,15 @@ export function LocationSearchPage() {
   const [historyMore, setHistoryMore] = useState(false)
   const [historyLoading, setHistoryLoading] = useState(false)
   const [revisionLoadingId, setRevisionLoadingId] = useState<number | null>(null)
-  const [photoVersion, setPhotoVersion] = useState<string | null>(null)
+  const [photoAvailability, setPhotoAvailability] = useState<PhotoAvailability | null>(null)
   const [photoRevision, setPhotoRevision] = useState(0)
   const controllerRef = useRef<AbortController | null>(null)
   const sentinel = useRef<HTMLDivElement>(null)
   const detail = useRef<HTMLElement>(null)
   const selectedId = selected?.id
+  const updatePhotoAvailability = useCallback((locationId: number, version: string | null, exists: boolean | null) => {
+    setPhotoAvailability({ locationId, version, exists })
+  }, [])
 
   useEffect(() => {
     if (!allowed || query.length === 0) return
@@ -136,7 +140,7 @@ export function LocationSearchPage() {
   }, [selectedId, selected?.revision_actual_id])
 
   const refreshLocation = async (locationId: number) => {
-    setPhotoVersion(null)
+    setPhotoAvailability({ locationId, version: null, exists: null })
     setHistoryLoading(true)
     setHistoryError('')
     setPhotoRevision((value) => value + 1)
@@ -163,6 +167,7 @@ export function LocationSearchPage() {
 
   if (!allowed) return <p>No tienes permiso para esta función.</p>
   const link = mapsLink(selected)
+  const selectedPhoto = selected && photoAvailability?.locationId === selected.id ? photoAvailability : null
   const registrationRevision = revisionResult && revisionResult.id === selectedId ? revisionResult.revision : null
   const revisionError = revisionResult && revisionResult.id === selectedId ? revisionResult.error : ''
 
@@ -201,14 +206,15 @@ export function LocationSearchPage() {
           <LocationPhoto
             key={`${selected.id}-${photoRevision}`}
             locationId={selected.id}
-            onVersion={setPhotoVersion}
+            onVersion={updatePhotoAvailability}
             downloadKardex={selected.kardex}
           />
           {user && (hasPermission('ubicaciones.fotografia.editar') || hasPermission('ubicaciones.gps.editar')) && <UpdateLocation
             key={selected.id}
             userId={user.id}
             location={selected}
-            photoVersion={photoVersion}
+            photoVersion={selectedPhoto?.version ?? null}
+            photoExists={selectedPhoto?.exists ?? null}
             canPhoto={hasPermission('ubicaciones.fotografia.editar')}
             canGps={hasPermission('ubicaciones.gps.editar')}
             onUpdated={() => void refreshLocation(selected.id)}
@@ -257,7 +263,7 @@ export function LocationSearchPage() {
                   setHistory([])
                   setHistoryError('')
                   setHistoryLoading(true)
-                  setPhotoVersion(null)
+                  setPhotoAvailability(null)
                   setSelected(location)
                 }} className="flex w-full items-center gap-4 rounded-xl border border-slate-200 bg-white p-3 text-left transition-colors duration-150 hover:bg-slate-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-700">
                   <span className="min-w-0 flex-1">
