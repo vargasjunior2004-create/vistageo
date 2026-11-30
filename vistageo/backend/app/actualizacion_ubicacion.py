@@ -5,8 +5,8 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.calidad_gps import validate_gps_measurement
-from app.fotografia import replace_photo
-from app.models import AuditRecord, Location, PhotoOperation, UpdateReason, User, now_utc
+from app.fotografia import add_photo, replace_photo
+from app.models import AuditRecord, Location, PhotoOperation, Photograph, UpdateReason, User, now_utc
 from app.schemas import LocationUpdate, PhotographReplace
 from app.storage import Storage
 
@@ -29,6 +29,10 @@ def update_location(
     def validate(location: Location) -> None:
         if location.version != data.version:
             raise HTTPException(status_code=412, detail="La ubicación cambió; vuelve a consultar")
+        if location.latitud is None and location.url_gps is None and db.scalar(
+            select(Photograph.id).where(Photograph.ubicacion_id == location.id)
+        ) is None:
+            raise HTTPException(status_code=409, detail="La ubicación no tiene datos; completa el registro inicial")
         reason = db.scalar(select(UpdateReason).where(UpdateReason.id == data.motivo_id).with_for_update())
         if reason is None or not reason.activo:
             raise HTTPException(status_code=409, detail="El motivo no está activo; selecciona otro o contacta a un administrador")
@@ -62,8 +66,8 @@ def update_location(
         ))
 
     if data.fotografia_base64 is not None:
-        if storage is None or data.foto_version is None:
-            raise RuntimeError("Storage o versión de fotografía no disponibles")
+        if storage is None:
+            raise RuntimeError("Storage no está disponible")
         prior = previous()
         pending = db.scalar(select(PhotoOperation).where(PhotoOperation.idempotencia == data.idempotencia))
         if data.latitud is not None and prior is None and not (
@@ -71,6 +75,13 @@ def update_location(
             and pending.solicitud_sha256 == request_hash
         ):
             validate_gps_measurement(data.precision_metros, data.capturado_en)
+        if data.foto_version is None:
+            if prior is not None:
+                return "finalizada"
+            return add_photo(
+                location_id, data, actor, db, storage, request_hash=request_hash,
+                validate=validate, publish=publish,
+            )
         return replace_photo(
             location_id,
             PhotographReplace(idempotencia=data.idempotencia, version=data.foto_version, fotografia_base64=data.fotografia_base64),

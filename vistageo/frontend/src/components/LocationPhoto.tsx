@@ -14,7 +14,7 @@ export function LocationPhoto({
 }: {
   locationId: number
   thumbnail?: boolean
-  onVersion?: (version: string | null) => void
+  onVersion?: (locationId: number, version: string | null, exists: boolean | null) => void
   downloadKardex?: string
 }) {
   const [url, setUrl] = useState<string | null>(null)
@@ -35,13 +35,15 @@ export function LocationPhoto({
         objectUrl = URL.createObjectURL(blob)
         setUrl(objectUrl)
         setBlob(blob)
-        onVersion?.(version)
+        onVersion?.(locationId, version, true)
       })
       .catch((err: unknown) => {
         if (controller.signal.aborted) return
         if (err instanceof Error && 'status' in err && err.status === 404) {
+          onVersion?.(locationId, null, false)
           setMessage('Esta ubicación no tiene fotografía.')
         } else {
+          onVersion?.(locationId, null, null)
           setMessage(err instanceof Error ? err.message : 'No se pudo cargar la fotografía.')
         }
       })

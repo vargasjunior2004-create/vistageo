@@ -700,6 +700,7 @@ def list_locations(
     pending_ids = set(db.scalars(select(PhotoOperation.ubicacion_id).where(
         PhotoOperation.ubicacion_id.in_([location.id for location in locations]),
         PhotoOperation.tipo == "CREAR",
+        PhotoOperation.solicitud_sha256.is_(None),
         PhotoOperation.estado.in_(("preparada", "objeto_listo", "pendiente_limpieza")),
     )).all()) if locations else set()
     result = []

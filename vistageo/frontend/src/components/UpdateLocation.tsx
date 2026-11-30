@@ -16,12 +16,13 @@ type Props = {
   userId: number
   location: Location
   photoVersion: string | null
+  photoExists: boolean | null
   canPhoto: boolean
   canGps: boolean
   onUpdated: () => void
 }
 
-export function UpdateLocation({ userId, location, photoVersion, canPhoto, canGps, onUpdated }: Props) {
+export function UpdateLocation({ userId, location, photoVersion, photoExists, canPhoto, canGps, onUpdated }: Props) {
   const [draft, setDraft] = useState<LocationUpdateDraft | null>(null)
   const [legacy, setLegacy] = useState<PhotoReplacementDraft | null>(null)
   const [loading, setLoading] = useState(true)
@@ -38,6 +39,9 @@ export function UpdateLocation({ userId, location, photoVersion, canPhoto, canGp
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const [message, setMessage] = useState('')
+  const hasExistingData = location.latitud !== null || location.url_gps !== null || photoExists === true
+  const canEditPhoto = canPhoto && (photoExists === true || (photoExists === false && hasExistingData))
+  const canEditGps = canGps && hasExistingData
 
   useEffect(() => {
     let active = true
@@ -124,7 +128,7 @@ export function UpdateLocation({ userId, location, photoVersion, canPhoto, canGp
 
   const confirm = async () => {
     if (!reasonId || (!photo && !position && !legacy) || (position && !position.acceptable)) return
-    if ((photo || legacy) && !window.confirm('La foto anterior se eliminará de Storage. ¿Confirmas el reemplazo?')) return
+    if ((legacy || (photo && photoVersion)) && !window.confirm('La foto anterior se eliminará de Storage. ¿Confirmas el reemplazo?')) return
     const body: LocationUpdateBody = {
       idempotencia: legacy?.idempotencia ?? crypto.randomUUID(), version: location.version,
       motivo_id: Number(reasonId), observacion: observation.trim() || null,
@@ -134,7 +138,10 @@ export function UpdateLocation({ userId, location, photoVersion, canPhoto, canGp
       body.precision_metros = position.accuracy; body.capturado_en = position.capturedAt
     }
     if (legacy) { body.fotografia_base64 = legacy.fotografia_base64; body.foto_version = legacy.version }
-    else if (photo && photoVersion) { body.fotografia_base64 = photo; body.foto_version = photoVersion }
+    else if (photo) {
+      body.fotografia_base64 = photo
+      if (photoVersion) body.foto_version = photoVersion
+    }
     if (!body.fotografia_base64 && !body.latitud) return
     const value = { body, legacy: !!legacy }
     setBusy(true)
@@ -170,10 +177,10 @@ export function UpdateLocation({ userId, location, photoVersion, canPhoto, canGp
       {canPhoto && <Button type="button" disabled={busy} onClick={() => void open()}>Completar con motivo</Button>}
     </> : editing ? <>
       {legacy && <p className="text-sm text-slate-600">Se utilizará la fotografía del borrador anterior.</p>}
-      {!legacy && canPhoto && photoVersion && <><p className="text-sm text-slate-600">Selecciona una nueva fachada si deseas reemplazarla.</p>
+      {!legacy && canEditPhoto && <><p className="text-sm text-slate-600">{photoVersion ? 'Selecciona una nueva fachada si deseas reemplazarla.' : 'Selecciona una fotografía para agregarla a esta ubicación.'}</p>
         <CameraInput allowGallery disabled={busy} onPhoto={(file) => void capture(file)} />
         {photo && <img className="max-h-48 rounded-xl" src={`data:image/jpeg;base64,${photo}`} alt="Vista previa de nueva fachada" />}</>}
-      {canGps && (capturingGps
+      {canEditGps && (capturingGps
         ? <GpsCapture disabled={busy} onChange={setPosition} />
         : <Button type="button" variant="secondary" disabled={busy} onClick={() => setCapturingGps(true)}>Capturar nueva ubicación GPS</Button>)}
       <label className="block text-sm font-medium text-slate-700">Motivo de actualización
@@ -188,6 +195,10 @@ export function UpdateLocation({ userId, location, photoVersion, canPhoto, canGp
       <div className="flex flex-wrap gap-2"><Button type="button" disabled={busy || !reasonId || (!photo && !position && !legacy) || (!!position && !position.acceptable)} onClick={() => void confirm()}>Guardar actualización</Button>
         <Button type="button" variant="secondary" disabled={busy} onClick={() => { setEditing(false); setPhoto(''); setPosition(null); setCapturingGps(false); setError('') }}>Cancelar</Button></div>
     </> : loadingReasons ? <div role="status" aria-label="Cargando motivos de actualización"><SkeletonText lines={2} /></div>
-      : <Button type="button" variant="secondary" disabled={busy || (!canGps && (!canPhoto || !photoVersion))} onClick={() => void open()}>Actualizar fachada o GPS</Button>}
+      : canEditPhoto || canEditGps
+        ? <Button type="button" variant="secondary" disabled={busy} onClick={() => void open()}>Actualizar fachada o GPS</Button>
+        : photoExists === false
+          ? <p className="alert alert-warning">Esta ubicación no tiene fotografía ni coordenadas; continúa por el flujo de registro inicial.</p>
+          : <p role="status" className="text-sm text-slate-500">Comprobando los datos actuales de la ubicación...</p>}
   </section>
 }

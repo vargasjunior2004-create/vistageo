@@ -11,7 +11,7 @@ from sqlalchemy.orm import Session
 from app.database import session_factory
 from app.models import AuditRecord, Location, PhotoOperation, Photograph, User, now_utc
 from app.registro_ubicacion import optimize_photo
-from app.schemas import PhotographReplace
+from app.schemas import LocationUpdate, PhotographReplace
 from app.storage import BUCKET, Storage
 
 logger = logging.getLogger(__name__)
@@ -178,6 +178,91 @@ def replace_photo(
     ))
     db.commit()
     return cleanup_operation(db, operation.id, storage)
+
+
+def add_photo(
+    location_id: int, data: LocationUpdate, actor: User, db: Session, storage: Storage,
+    *, request_hash: str, validate: Callable[[Location], None], publish: Callable[[Location], None],
+) -> str:
+    if data.fotografia_base64 is None:
+        raise ValueError("La actualización no contiene fotografía")
+    content = optimize_photo(data.fotografia_base64)
+    digest = hashlib.sha256(content).hexdigest()
+    new_key = f"actualizaciones/v1/{data.idempotencia}/{digest}.webp"
+    operation = db.scalar(select(PhotoOperation).where(
+        PhotoOperation.idempotencia == data.idempotencia
+    ).with_for_update())
+    location = db.scalar(select(Location).where(Location.id == location_id).with_for_update())
+    if location is None:
+        raise HTTPException(status_code=404, detail="Ubicación no encontrada")
+
+    if operation is None:
+        validate(location)
+        if db.scalar(select(Photograph.id).where(Photograph.ubicacion_id == location_id)) is not None:
+            raise HTTPException(status_code=409, detail="La ubicación ya tiene fotografía; vuelve a consultar antes de reemplazar")
+        active = db.scalar(select(PhotoOperation.id).where(
+            PhotoOperation.ubicacion_id == location_id,
+            PhotoOperation.estado.in_(("preparada", "objeto_listo", "pendiente_limpieza")),
+        ))
+        if active is not None:
+            raise HTTPException(status_code=409, detail="Hay una operación de fotografía pendiente; complétala antes de actualizar")
+        operation = PhotoOperation(
+            idempotencia=data.idempotencia, solicitud_sha256=request_hash, ubicacion_id=location_id,
+            usuario_id=actor.id, tipo="CREAR", estado="preparada",
+            nuevo_bucket=BUCKET, nueva_clave=new_key,
+        )
+        db.add(operation)
+        try:
+            db.commit()
+        except IntegrityError as exc:
+            db.rollback()
+            raise HTTPException(status_code=409, detail="Ya hay una operación de fotografía en curso") from exc
+        operation = db.scalar(select(PhotoOperation).where(
+            PhotoOperation.idempotencia == data.idempotencia
+        ).with_for_update())
+        location = db.scalar(select(Location).where(Location.id == location_id).with_for_update())
+        if location is None:
+            raise HTTPException(status_code=404, detail="Ubicación no encontrada")
+
+    if (operation is None or operation.tipo != "CREAR" or operation.ubicacion_id != location_id
+            or operation.usuario_id != actor.id or operation.nueva_clave != new_key
+            or operation.solicitud_sha256 != request_hash):
+        raise HTTPException(status_code=409, detail="La operación no coincide con la solicitud original")
+    if operation.estado == "finalizada":
+        return "finalizada"
+    if operation.estado not in ("preparada", "objeto_listo"):
+        raise HTTPException(status_code=409, detail="La operación de fotografía requiere revisión")
+
+    validate(location)
+    if db.scalar(select(Photograph.id).where(Photograph.ubicacion_id == location_id)) is not None:
+        raise HTTPException(status_code=409, detail="La ubicación ya tiene fotografía; vuelve a consultar antes de reemplazar")
+    try:
+        remote = storage.get(new_key)
+        if remote is None:
+            storage.put(new_key, content)
+            remote = storage.get(new_key)
+        if remote is None or hashlib.sha256(remote).hexdigest() != digest:
+            raise RuntimeError("No se pudo verificar la fotografía nueva")
+    except RuntimeError as exc:
+        db.rollback()
+        logger.error("Adición de fotografía interrumpida: %s", exc)
+        raise HTTPException(status_code=503, detail="La fotografía no pudo guardarse; vuelve a intentar con los mismos datos") from exc
+
+    if db.get_bind().dialect.name == "postgresql":
+        db.execute(text("SELECT set_config('app.usuario_id', :actor, true)"), {"actor": str(actor.id)})
+    photo = Photograph(
+        ubicacion_id=location_id, storage_bucket=BUCKET, storage_clave=new_key,
+        sha256=digest, registrado_por=actor.id,
+    )
+    db.add(photo)
+    db.flush()
+    operation.fotografia_id = photo.id
+    operation.estado = "finalizada"
+    operation.intentos += 1
+    operation.actualizado_en = now_utc()
+    publish(location)
+    db.commit()
+    return "finalizada"
 
 
 def recover_pending_replacements() -> None:

@@ -163,6 +163,184 @@ def test_actualizacion_con_motivo_permisos_reintento_y_auditoria(api, monkeypatc
         assert loc.latitud == 3 and loc.longitud == 4 and loc.revision_actual_id is None
 
 
+def test_actualizacion_independiente_con_fotografia_ausente(api, monkeypatch):
+    client, factory = api
+    objects = {"full.webp": b"foto inicial", "photo-only.webp": b"foto sin gps"}
+
+    class FakeStorage:
+        def get(self, key):
+            return objects.get(key)
+
+        def put(self, key, content):
+            objects[key] = content
+
+        def delete(self, key):
+            objects.pop(key, None)
+
+    monkeypatch.setattr("app.main.Storage", FakeStorage)
+    auth = headers(client)
+    reason = client.post("/motivos-actualizacion", headers=auth, json={"nombre": "Corrección"}).json()
+    with factory() as db:
+        actor_id = db.scalar(select(User.id).where(User.username == "ADMIN"))
+        db.add_all([Contract(kardex=value) for value in ("full", "photo-only", "gps-only", "empty")])
+        db.flush()
+        full = Location(kardex="full", latitud=1, longitud=2, url_gps="https://maps.google.com/?q=1,2",
+                        metodo_coordenadas="ENLACE_COMPARTIDO")
+        photo_only = Location(kardex="photo-only")
+        gps_only = Location(kardex="gps-only", latitud=5, longitud=6,
+                            url_gps="https://maps.google.com/?q=5,6", metodo_coordenadas="ENLACE_COMPARTIDO")
+        empty = Location(kardex="empty")
+        db.add_all([full, photo_only, gps_only, empty])
+        db.flush()
+        db.add_all([
+            Photograph(ubicacion_id=full.id, storage_bucket="fachada", storage_clave="full.webp",
+                       registrado_por=actor_id),
+            Photograph(ubicacion_id=photo_only.id, storage_bucket="fachada", storage_clave="photo-only.webp",
+                       registrado_por=actor_id),
+        ])
+        ids = {"full": full.id, "photo_only": photo_only.id, "gps_only": gps_only.id, "empty": empty.id}
+        db.commit()
+
+    def photo_version(location_id):
+        response = client.get(f"/ubicaciones/{location_id}/fotografia", headers=auth)
+        assert response.status_code == 200
+        return response.headers["x-foto-version"]
+
+    def image(color):
+        buffer = io.BytesIO()
+        Image.new("RGB", (20, 10), color).save(buffer, format="JPEG")
+        return base64.b64encode(buffer.getvalue()).decode()
+
+    def update(location_id, version, **fields):
+        body = {"idempotencia": str(uuid4()), "version": version, "motivo_id": reason["id"], **fields}
+        response = client.put(f"/ubicaciones/{location_id}/actualizacion", headers=auth, json=body)
+        assert response.status_code == 200, response.text
+        assert response.json() == {"estado": "finalizada"}
+        return body
+
+    full_id = ids["full"]
+    original = client.get(f"/ubicaciones/{full_id}", headers=auth).json()
+    update(full_id, 0, fotografia_base64=image("red"), foto_version=photo_version(full_id))
+    after_photo = client.get(f"/ubicaciones/{full_id}", headers=auth).json()
+    assert (after_photo["latitud"], after_photo["longitud"], after_photo["url_gps"],
+            after_photo["metodo_coordenadas"]) == (
+        original["latitud"], original["longitud"], original["url_gps"], original["metodo_coordenadas"])
+
+    current_photo_version = photo_version(full_id)
+    update(full_id, 1, latitud="7", longitud="8", **GPS_SAMPLE)
+    after_gps = client.get(f"/ubicaciones/{full_id}", headers=auth).json()
+    assert after_gps["latitud"] == "7.0000000000" and after_gps["longitud"] == "8.0000000000"
+    assert photo_version(full_id) == current_photo_version
+
+    update(full_id, 2, latitud="9", longitud="10", **GPS_SAMPLE,
+           fotografia_base64=image("blue"), foto_version=photo_version(full_id))
+    assert client.get(f"/ubicaciones/{full_id}", headers=auth).json()["latitud"] == "9.0000000000"
+    assert client.get(f"/ubicaciones/{full_id}/fotografia", headers=auth).headers["content-type"] == "image/webp"
+
+    photo_only_id = ids["photo_only"]
+    photo_version_before_gps = photo_version(photo_only_id)
+    update(photo_only_id, 0, latitud="-3", longitud="4", **GPS_SAMPLE)
+    assert photo_version(photo_only_id) == photo_version_before_gps
+
+    gps_only_id = ids["gps_only"]
+    update(gps_only_id, 0, latitud="11", longitud="12", **GPS_SAMPLE)
+    gps_without_photo = client.get(f"/ubicaciones/{gps_only_id}", headers=auth).json()
+    assert gps_without_photo["latitud"] == "11.0000000000"
+    assert client.get(f"/ubicaciones/{gps_only_id}/fotografia", headers=auth).status_code == 404
+    update(gps_only_id, 1, fotografia_base64=image("green"))
+    added_photo = client.get(f"/ubicaciones/{gps_only_id}/fotografia", headers=auth)
+    assert added_photo.status_code == 200 and added_photo.headers["content-type"] == "image/webp"
+    new_gps = client.get(f"/ubicaciones/{gps_only_id}", headers=auth).json()
+    assert (new_gps["latitud"], new_gps["longitud"], new_gps["url_gps"],
+            new_gps["metodo_coordenadas"]) == (
+        gps_without_photo["latitud"], gps_without_photo["longitud"],
+        gps_without_photo["url_gps"], gps_without_photo["metodo_coordenadas"])
+
+    empty_id = ids["empty"]
+    gps_on_empty = {"idempotencia": str(uuid4()), "version": 0, "motivo_id": reason["id"],
+                    "latitud": "1", "longitud": "2", **GPS_SAMPLE}
+    photo_on_empty = {"idempotencia": str(uuid4()), "version": 0, "motivo_id": reason["id"],
+                      "fotografia_base64": image("yellow")}
+    path = f"/ubicaciones/{empty_id}/actualizacion"
+    assert client.put(path, headers=auth, json=gps_on_empty).status_code == 409
+    assert client.put(path, headers=auth, json=photo_on_empty).status_code == 409
+    empty_after = client.get(f"/ubicaciones/{empty_id}", headers=auth).json()
+    assert empty_after["latitud"] is None and empty_after["longitud"] is None and empty_after["version"] == 0
+    assert client.get(f"/ubicaciones/{empty_id}/fotografia", headers=auth).status_code == 404
+
+    history = client.get(f"/ubicaciones/{full_id}/actualizaciones", headers=auth).json()
+    assert {(row["fachada"], row["gps"]) for row in history} == {(True, False), (False, True), (True, True)}
+    with factory() as db:
+        added = db.scalar(select(Photograph).where(Photograph.ubicacion_id == gps_only_id))
+        assert added.registrado_por == actor_id
+    listed = client.get("/ubicaciones?kardex=gps-only", headers=auth).json()
+    assert listed[0]["registro_pendiente"] is False
+
+
+def test_fallo_al_agregar_fotografia_conserva_gps_y_permite_reintentar(api, monkeypatch):
+    client, factory = api
+    objects = {}
+
+    class FakeStorage:
+        def get(self, key):
+            return objects.get(key)
+
+        def put(self, key, content):
+            objects[key] = content
+
+        def delete(self, key):
+            objects.pop(key, None)
+
+    monkeypatch.setattr("app.main.Storage", FakeStorage)
+    auth = headers(client)
+    reason = client.post("/motivos-actualizacion", headers=auth, json={"nombre": "Corrección"}).json()
+    with factory() as db:
+        actor_id = db.scalar(select(User.id).where(User.username == "ADMIN"))
+        db.add(Contract(kardex="add-photo-failure"))
+        db.flush()
+        location = Location(kardex="add-photo-failure", latitud=5, longitud=6,
+                            url_gps="https://maps.google.com/?q=5,6", metodo_coordenadas="ENLACE_COMPARTIDO")
+        db.add(location)
+        db.commit()
+        location_id = location.id
+    image = io.BytesIO()
+    Image.new("RGB", (10, 10), "green").save(image, format="JPEG")
+    operation_id = uuid4()
+    body = {"idempotencia": str(operation_id), "version": 0, "motivo_id": reason["id"],
+            "latitud": "7", "longitud": "8", **GPS_SAMPLE,
+            "fotografia_base64": base64.b64encode(image.getvalue()).decode()}
+
+    def reject_audit(_mapper, _connection, target):
+        if target.accion == "ACTUALIZAR_DATOS_UBICACION":
+            raise RuntimeError("fallo de auditoría simulado")
+
+    event.listen(AuditRecord, "before_insert", reject_audit)
+    try:
+        with pytest.raises(RuntimeError, match="fallo de auditoría simulado"):
+            client.put(f"/ubicaciones/{location_id}/actualizacion", headers=auth, json=body)
+    finally:
+        event.remove(AuditRecord, "before_insert", reject_audit)
+
+    with factory() as db:
+        location = db.get(Location, location_id)
+        assert (location.latitud, location.longitud, location.version) == (5, 6, 0)
+        assert db.scalar(select(Photograph).where(Photograph.ubicacion_id == location_id)) is None
+        operation = db.scalar(select(PhotoOperation).where(PhotoOperation.idempotencia == operation_id))
+        assert operation.tipo == "CREAR" and operation.estado == "preparada"
+        assert db.scalar(select(AuditRecord).where(
+            AuditRecord.ubicacion_id == location_id, AuditRecord.accion == "ACTUALIZAR_DATOS_UBICACION"
+        )) is None
+    assert len(objects) == 1
+    assert client.put(f"/ubicaciones/{location_id}/actualizacion", headers=auth, json=body).json() == {
+        "estado": "finalizada"
+    }
+    with factory() as db:
+        location = db.get(Location, location_id)
+        photo = db.scalar(select(Photograph).where(Photograph.ubicacion_id == location_id))
+        assert (location.latitud, location.longitud, location.version) == (7, 8, 1)
+        assert photo.registrado_por == actor_id and photo.storage_clave in objects
+
+
 def test_fallo_auditoria_no_publica_foto_ni_gps_y_permite_reintentar(api, monkeypatch):
     client, factory = api
     objects = {"anterior.webp": b"original"}
@@ -469,7 +647,7 @@ def test_reemplazo_fotografia_exige_permisos_y_preserva_ubicacion(api, monkeypat
     response = client.get(photo_path, headers=auth)
     body["foto_version"] = response.headers["x-foto-version"]
     assert client.put(path, headers=auth, json={**body, "latitud": 0}).status_code == 422
-    assert client.put(f"/ubicaciones/{empty_id}/actualizacion", headers=auth, json=body).status_code == 404
+    assert client.put(f"/ubicaciones/{empty_id}/actualizacion", headers=auth, json=body).status_code == 409
     assert client.put(photo_path, headers=auth, json={"idempotencia": body["idempotencia"],
                       "version": body["foto_version"], "fotografia_base64": body["fotografia_base64"]}).status_code == 409
     assert client.put(path, headers=auth, json=body).json() == {"estado": "finalizada"}
