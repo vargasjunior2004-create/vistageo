@@ -4,23 +4,14 @@ import { apiRequest } from '../api/client'
 import { useAuth } from '../auth/AuthContext'
 import { Button } from '../components/Button'
 import { Input } from '../components/Input'
-import { LocationPhoto, type LocationPhotoResource } from '../components/LocationPhoto'
-import { SharePhoto } from '../components/SharePhoto'
+import { LocationPhoto } from '../components/LocationPhoto'
 import { Skeleton, SkeletonCard } from '../components/Skeleton'
 import { UpdateLocation } from '../components/UpdateLocation'
 import { googleMapsLink } from '../services/maps'
-import { getLocationRevisions, getLocationUpdates } from '../services/locationDetails'
-import { createRequestTimeout } from '../services/requestTimeout'
 import type { Location, LocationRevision, LocationUpdateAudit } from '../types/api'
 
 const PAGE_SIZE = 25
 const DEBOUNCE_MS = 350
-const REQUEST_TIMEOUT_MESSAGE = 'La solicitud tardó demasiado. Comprueba tu conexión e inténtalo de nuevo.'
-
-function requestError(error: unknown, didTimeout: boolean, fallback: string): string {
-  if (didTimeout || (error instanceof Error && error.name === 'TimeoutError')) return REQUEST_TIMEOUT_MESSAGE
-  return error instanceof Error ? error.message : fallback
-}
 
 function mapsLink(location: Location | null): string | null {
   if (!location) return null
@@ -61,53 +52,36 @@ export function LocationSearchPage() {
   const [error, setError] = useState('')
   const [selected, setSelected] = useState<Location | null>(null)
   const [history, setHistory] = useState<LocationUpdateAudit[]>([])
-  const [historyLocationId, setHistoryLocationId] = useState<number | null>(null)
-  const [revisionResult, setRevisionResult] = useState<{ id: number; revisionId: number; revision: LocationRevision | null; error: string } | null>(null)
+  const [revisionResult, setRevisionResult] = useState<{ id: number; revision: LocationRevision | null; error: string } | null>(null)
   const [historyError, setHistoryError] = useState('')
   const [historyMore, setHistoryMore] = useState(false)
-  const [historyLoadingKey, setHistoryLoadingKey] = useState<string | null>(null)
+  const [historyLoading, setHistoryLoading] = useState(false)
+  const [revisionLoadingId, setRevisionLoadingId] = useState<number | null>(null)
   const [photoVersion, setPhotoVersion] = useState<string | null>(null)
   const [photoRevision, setPhotoRevision] = useState(0)
-  const [photoRetry, setPhotoRetry] = useState(0)
-  const [photoResource, setPhotoResource] = useState<LocationPhotoResource>({ status: 'loading', blob: null })
   const controllerRef = useRef<AbortController | null>(null)
-  const moreHistoryControllerRef = useRef<AbortController | null>(null)
   const sentinel = useRef<HTMLDivElement>(null)
   const detail = useRef<HTMLElement>(null)
   const selectedId = selected?.id
-  const revisionId = selected?.revision_actual_id
-  const revisionRequestKey = selectedId !== undefined && revisionId !== null && revisionId !== undefined
-    ? `${selectedId}:${revisionId}`
-    : null
-  const revisionResultKey = revisionResult ? `${revisionResult.id}:${revisionResult.revisionId}` : null
-  const revisionLoading = revisionRequestKey !== null && revisionResultKey !== revisionRequestKey
-  const historyLoading = selectedId !== undefined
-    && historyLoadingKey?.startsWith(`${selectedId}:${photoRevision}:`) === true
-  const historyForSelected = selectedId !== undefined && historyLocationId === selectedId ? history : []
-  const historyMoreForSelected = selectedId !== undefined && historyLocationId === selectedId && historyMore
 
   useEffect(() => {
     if (!allowed || query.length === 0) return
     const controller = new AbortController()
     controllerRef.current = controller
     const timer = window.setTimeout(() => {
-      const request = createRequestTimeout(controller.signal)
       const params = new URLSearchParams({
         kardex_contiene: query, limit: String(PAGE_SIZE + 1), offset: String(page * PAGE_SIZE),
       })
-      request.run(apiRequest<Location[]>(`/ubicaciones?${params}`, { signal: request.signal, activity: page === 0 }))
+      apiRequest<Location[]>(`/ubicaciones?${params}`, { signal: controller.signal, activity: page === 0 })
         .then((items) => {
-          if (request.signal.aborted) return
+          if (controller.signal.aborted) return
           setResults((previous) => page === 0 ? items.slice(0, PAGE_SIZE) : [...previous, ...items.slice(0, PAGE_SIZE)])
           setHasMore(items.length > PAGE_SIZE)
         })
         .catch((err: unknown) => {
-          if (!controller.signal.aborted) setError(requestError(err, request.didTimeout(), 'No se pudo buscar el kardex.'))
+          if (!controller.signal.aborted) setError(err instanceof Error ? err.message : 'No se pudo buscar el kardex.')
         })
-        .finally(() => {
-          request.dispose()
-          if (!controller.signal.aborted) setLoading(false)
-        })
+        .finally(() => { if (!controller.signal.aborted) setLoading(false) })
     }, page === 0 ? DEBOUNCE_MS : 0)
     return () => {
       window.clearTimeout(timer)
@@ -137,101 +111,60 @@ export function LocationSearchPage() {
   useEffect(() => {
     if (selectedId === undefined) return
     const controller = new AbortController()
-    const requestKey = `${selectedId}:${photoRevision}:initial`
-    getLocationUpdates(selectedId, 0, controller.signal)
+    apiRequest<LocationUpdateAudit[]>(`/ubicaciones/${selectedId}/actualizaciones?limit=26`, { signal: controller.signal, activity: true })
       .then((items) => {
         if (controller.signal.aborted) return
         setHistory(items.slice(0, 25))
         setHistoryMore(items.length > 25)
-        setHistoryLocationId(selectedId)
       })
       .catch((err: unknown) => {
-        if (!controller.signal.aborted && !(err instanceof Error && err.name === 'AbortError')) {
-          setHistoryError(requestError(err, false, 'No se pudo cargar el historial.'))
-        }
+        if (!controller.signal.aborted) setHistoryError(err instanceof Error ? err.message : 'No se pudo cargar el historial.')
       })
-      .finally(() => {
-        if (!controller.signal.aborted) {
-          setHistoryLoadingKey((current) => current === requestKey ? null : current)
-        }
-      })
+      .finally(() => { if (!controller.signal.aborted) setHistoryLoading(false) })
     return () => controller.abort()
   }, [selectedId, photoRevision])
 
-  useEffect(() => () => moreHistoryControllerRef.current?.abort(), [])
-
   useEffect(() => {
-    if (selectedId === undefined || revisionId === null || revisionId === undefined) return
+    if (selectedId === undefined || !selected?.revision_actual_id) return
     const controller = new AbortController()
-    getLocationRevisions(selectedId, revisionId, controller.signal)
-      .then((items) => {
-        if (!controller.signal.aborted) setRevisionResult({ id: selectedId, revisionId, revision: items[0] ?? null, error: '' })
-      })
-      .catch((err: unknown) => {
-        if (!controller.signal.aborted && !(err instanceof Error && err.name === 'AbortError')) {
-          setRevisionResult({ id: selectedId, revisionId, revision: null, error: requestError(err, false, 'No se pudo consultar la revisión.') })
-        }
-      })
+    setRevisionLoadingId(selectedId)
+    apiRequest<LocationRevision[]>(`/ubicaciones/${selectedId}/revisiones?revision_id=${selected.revision_actual_id}`, { signal: controller.signal })
+      .then((items) => { if (!controller.signal.aborted) setRevisionResult({ id: selectedId, revision: items[0] ?? null, error: '' }) })
+      .catch((err: unknown) => { if (!controller.signal.aborted) setRevisionResult({ id: selectedId, revision: null, error: err instanceof Error ? err.message : 'No se pudo consultar la revisión.' }) })
+      .finally(() => { if (!controller.signal.aborted) setRevisionLoadingId(null) })
     return () => controller.abort()
-  }, [selectedId, revisionId])
+  }, [selectedId, selected?.revision_actual_id])
 
   const refreshLocation = async (locationId: number) => {
     setPhotoVersion(null)
-    setPhotoResource({ status: 'loading', blob: null })
-    setHistoryLoadingKey(`${locationId}:${photoRevision + 1}:initial`)
-    setHistoryLocationId(null)
+    setHistoryLoading(true)
     setHistoryError('')
     setPhotoRevision((value) => value + 1)
-    const controller = new AbortController()
-    const request = createRequestTimeout(controller.signal)
     try {
-      const current = await request.run(apiRequest<Location>(`/ubicaciones/${locationId}`, { signal: request.signal }))
+      const current = await apiRequest<Location>(`/ubicaciones/${locationId}`)
       setSelected((previous) => previous?.id === locationId ? { ...current, registro_pendiente: previous.registro_pendiente } : previous)
     } catch (err) {
-      setHistoryError(requestError(err, request.didTimeout(), 'No se pudo actualizar la ficha.'))
-    } finally {
-      request.dispose()
+      setHistoryError(err instanceof Error ? err.message : 'No se pudo actualizar la ficha.')
     }
-  }
-
-  const retryPhoto = () => {
-    setPhotoVersion(null)
-    setPhotoResource({ status: 'loading', blob: null })
-    setPhotoRetry((value) => value + 1)
   }
 
   const moreHistory = async () => {
     if (!selected) return
-    moreHistoryControllerRef.current?.abort()
-    const controller = new AbortController()
-    moreHistoryControllerRef.current = controller
-    const requestKey = `${selected.id}:${photoRevision}:more:${history.length}`
-    setHistoryLoadingKey(requestKey)
+    setHistoryLoading(true)
     setHistoryError('')
     try {
-      const rows = await getLocationUpdates(selected.id, history.length, controller.signal)
+      const rows = await apiRequest<LocationUpdateAudit[]>(`/ubicaciones/${selected.id}/actualizaciones?limit=26&offset=${history.length}`)
       setHistory((previous) => [...previous, ...rows.slice(0, 25)])
       setHistoryMore(rows.length > 25)
     } catch (err) {
-      if (!controller.signal.aborted && !(err instanceof Error && err.name === 'AbortError')) {
-        setHistoryError(requestError(err, false, 'No se pudo cargar el historial.'))
-      }
-    } finally {
-      if (!controller.signal.aborted) {
-        setHistoryLoadingKey((current) => current === requestKey ? null : current)
-      }
-      if (moreHistoryControllerRef.current === controller) moreHistoryControllerRef.current = null
-    }
+      setHistoryError(err instanceof Error ? err.message : 'No se pudo cargar el historial.')
+    } finally { setHistoryLoading(false) }
   }
 
   if (!allowed) return <p>No tienes permiso para esta función.</p>
   const link = mapsLink(selected)
-  const registrationRevision = revisionResult && revisionResult.id === selectedId && revisionResult.revisionId === revisionId
-    ? revisionResult.revision
-    : null
-  const revisionError = revisionResult && revisionResult.id === selectedId && revisionResult.revisionId === revisionId
-    ? revisionResult.error
-    : ''
+  const registrationRevision = revisionResult && revisionResult.id === selectedId ? revisionResult.revision : null
+  const revisionError = revisionResult && revisionResult.id === selectedId ? revisionResult.error : ''
 
   return (
     <div className="mx-auto max-w-3xl space-y-5">
@@ -256,10 +189,7 @@ export function LocationSearchPage() {
       </div>
       {selected ? (
         <section ref={detail} tabIndex={-1} className="surface-panel space-y-4 p-5 outline-none">
-          <button type="button" className="text-sm font-semibold text-blue-700 focus-visible:outline-2 focus-visible:outline-offset-2" onClick={() => {
-            moreHistoryControllerRef.current?.abort()
-            setSelected(null)
-          }}>← Volver a coincidencias</button>
+          <button type="button" className="text-sm font-semibold text-blue-700 focus-visible:outline-2 focus-visible:outline-offset-2" onClick={() => setSelected(null)}>← Volver a coincidencias</button>
           <div>
             <p className="text-xs font-medium text-slate-600">Kardex · Ubicación #{selected.id}</p>
             <h2 className="mt-1 break-all whitespace-pre-wrap text-xl font-medium text-slate-900">{selected.kardex}</h2>
@@ -268,17 +198,7 @@ export function LocationSearchPage() {
             <p className="text-sm text-slate-600">Fecha de registro: {selected.creado_en ? new Date(selected.creado_en).toLocaleString() : 'Desconocida'}</p>
           </div>
           {selected.registro_pendiente && <p role="status" className="alert alert-warning">Este registro está pendiente o requiere revisión. Contacta a un administrador si no tienes el borrador original.</p>}
-          <LocationPhoto
-            key={`${selected.id}-${photoRevision}-${photoRetry}`}
-            locationId={selected.id}
-            onVersion={setPhotoVersion}
-            onResourceChange={setPhotoResource}
-          />
-            <SharePhoto
-              key={`${selected.id}-${photoRevision}-${photoRetry}`}
-              photo={photoResource}
-              onRetryPhoto={retryPhoto}
-            />
+          <LocationPhoto key={`${selected.id}-${photoRevision}`} locationId={selected.id} onVersion={setPhotoVersion} />
           {user && (hasPermission('ubicaciones.fotografia.editar') || hasPermission('ubicaciones.gps.editar')) && <UpdateLocation
             key={selected.id}
             userId={user.id}
@@ -297,7 +217,7 @@ export function LocationSearchPage() {
           <section className="space-y-2 border-t border-slate-100 pt-4">
             <h3 className="font-semibold">Historial de actualizaciones</h3>
             {revisionError && <p role="alert" className="alert alert-error">{revisionError}</p>}
-            {revisionLoading && <div role="status" aria-label="Cargando revisión histórica"><Skeleton className="h-16 w-full rounded-xl" /></div>}
+            {revisionLoadingId === selectedId && <div role="status" aria-label="Cargando revisión histórica"><Skeleton className="h-16 w-full rounded-xl" /></div>}
             {registrationRevision && <div className="surface-inset p-3 text-sm">
               <p className="font-semibold">Revisión histórica vinculada</p>
               <p>Origen: {registrationRevision.metodo_coordenadas === 'GPS_DISPOSITIVO' ? 'GPS del dispositivo' : registrationRevision.metodo_coordenadas === 'ENLACE_COMPARTIDO' ? 'Enlace compartido' : 'Desconocido'}</p>
@@ -306,9 +226,9 @@ export function LocationSearchPage() {
               {registrationRevision.url_gps && <p className="break-all">Enlace original: {registrationRevision.url_gps}</p>}
             </div>}
             {historyError && <p role="alert" className="alert alert-error">{historyError}</p>}
-            {historyLoading && historyForSelected.length === 0 && !historyError && <div role="status" aria-label="Cargando historial"><SkeletonCard rows={3} /></div>}
-            {!historyLoading && historyForSelected.length === 0 && !historyError && <p className="text-sm text-slate-600">Aún no hay actualizaciones registradas.</p>}
-            <ul className="space-y-2">{historyForSelected.map((item) =>             <li key={item.id} className="surface-inset p-3 text-sm">
+            {historyLoading && history.length === 0 && !historyError && <div role="status" aria-label="Cargando historial"><SkeletonCard rows={3} /></div>}
+            {!historyLoading && history.length === 0 && !historyError && <p className="text-sm text-slate-600">Aún no hay actualizaciones registradas.</p>}
+            <ul className="space-y-2">{history.map((item) =>             <li key={item.id} className="surface-inset p-3 text-sm">
               <p className="font-semibold">{item.motivo}</p>
               <p>{item.usuario} · {new Date(item.fecha).toLocaleString()}</p>
               <p>{[item.fachada && 'Fachada', item.gps && 'GPS'].filter(Boolean).join(' y ')}</p>
@@ -316,7 +236,7 @@ export function LocationSearchPage() {
               {item.capturado_en && <p>Medición del dispositivo: {new Date(item.capturado_en).toLocaleString()}</p>}
               {item.observacion && <p className="whitespace-pre-wrap">{item.observacion}</p>}
             </li>)}</ul>
-            {historyMoreForSelected && <Button type="button" variant="secondary" disabled={historyLoading} onClick={() => void moreHistory()}>Ver más</Button>}
+            {historyMore && <Button type="button" variant="secondary" disabled={historyLoading} onClick={() => void moreHistory()}>Ver más</Button>}
           </section>
         </section>
       ) : query.length > 0 && (
@@ -329,12 +249,10 @@ export function LocationSearchPage() {
             {results.map((location) => (
               <li key={location.id}>
                 <button type="button" onClick={() => {
-                  moreHistoryControllerRef.current?.abort()
                   setHistory([])
                   setHistoryError('')
-                  setHistoryLoadingKey(`${location.id}:${photoRevision}:initial`)
+                  setHistoryLoading(true)
                   setPhotoVersion(null)
-                  setPhotoResource({ status: 'loading', blob: null })
                   setSelected(location)
                 }} className="flex w-full items-center gap-4 rounded-xl border border-slate-200 bg-white p-3 text-left transition-colors duration-150 hover:bg-slate-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-700">
                   <span className="min-w-0 flex-1">

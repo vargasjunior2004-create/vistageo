@@ -5,16 +5,12 @@ import {
   type LocationUpdateBody, type LocationUpdateDraft, type PhotoReplacementDraft,
 } from '../services/localPhotos'
 import { encodeOfficialPhoto } from '../services/officialPhoto'
-import { invalidateLocationPhoto } from '../services/locationPhotos'
-import { invalidateLocationRevisions, invalidateLocationUpdates } from '../services/locationDetails'
-import { createRequestTimeout } from '../services/requestTimeout'
 import type { Location, UpdateReason } from '../types/api'
 import { Button } from './Button'
 import { CameraInput } from './CameraInput'
 import { GpsCapture } from './GpsCapture'
 import { SkeletonText } from './Skeleton'
 import type { GpsPosition } from '../services/gpsCapture'
-import { notifications } from '../services/notifications'
 
 type Props = {
   userId: number
@@ -30,7 +26,6 @@ export function UpdateLocation({ userId, location, photoVersion, canPhoto, canGp
   const [legacy, setLegacy] = useState<PhotoReplacementDraft | null>(null)
   const [loading, setLoading] = useState(true)
   const [draftsUnavailable, setDraftsUnavailable] = useState(false)
-  const [draftCheckAttempt, setDraftCheckAttempt] = useState(0)
   const [canDiscard, setCanDiscard] = useState(false)
   const [editing, setEditing] = useState(false)
   const [reasons, setReasons] = useState<UpdateReason[]>([])
@@ -45,30 +40,13 @@ export function UpdateLocation({ userId, location, photoVersion, canPhoto, canGp
   const [message, setMessage] = useState('')
 
   useEffect(() => {
-    const controller = new AbortController()
-    const request = createRequestTimeout(controller.signal)
-    request.run(Promise.all([getUpdateDraft(userId, location.id), getPhotoDraft(userId, location.id)]))
-      .then(([saved, old]) => {
-        if (request.signal.aborted) return
-        setDraft(saved ?? null)
-        setLegacy(old ?? null)
-      })
-      .catch((err: unknown) => {
-        if (controller.signal.aborted) return
-        setDraftsUnavailable(true)
-        setError(request.didTimeout()
-          ? 'La comprobación de actualizaciones pendientes tardó demasiado. Reintenta.'
-          : err instanceof Error ? err.message : 'No se pudieron consultar los borradores.')
-      })
-      .finally(() => {
-        request.dispose()
-        if (!controller.signal.aborted) setLoading(false)
-      })
-    return () => {
-      controller.abort()
-      request.dispose()
-    }
-  }, [userId, location.id, draftCheckAttempt])
+    let active = true
+    Promise.all([getUpdateDraft(userId, location.id), getPhotoDraft(userId, location.id)])
+      .then(([saved, old]) => { if (active) { setDraft(saved ?? null); setLegacy(old ?? null) } })
+      .catch((err: unknown) => { if (active) { setDraftsUnavailable(true); setError(err instanceof Error ? err.message : 'No se pudieron consultar los borradores.') } })
+      .finally(() => { if (active) setLoading(false) })
+    return () => { active = false }
+  }, [userId, location.id])
 
   const open = async () => {
     setError('')
@@ -101,14 +79,10 @@ export function UpdateLocation({ userId, location, photoVersion, canPhoto, canGp
     try {
       const result = await apiRequest<{ estado: string }>(`/ubicaciones/${location.id}/actualizacion`, { method: 'PUT', body: value.body })
       if (result.estado !== 'finalizada' && result.estado !== 'pendiente_limpieza') throw new Error('El servidor devolvió un estado desconocido.')
-      if (value.body.fotografia_base64) invalidateLocationPhoto(location.id)
-      invalidateLocationUpdates(location.id)
-      if (value.body.latitud !== undefined) invalidateLocationRevisions(location.id)
       onUpdated()
       if (result.estado === 'pendiente_limpieza') {
         setMessage('Los cambios están guardados. La eliminación de la foto anterior sigue pendiente; reintenta.')
       } else {
-        notifications.success('Fachada actualizada correctamente.')
         if (value.legacy) {
           await deletePhotoDraft(userId, location.id)
           setLegacy(null)
@@ -119,7 +93,7 @@ export function UpdateLocation({ userId, location, photoVersion, canPhoto, canGp
         setPhoto('')
         setPosition(null)
         setCapturingGps(false)
-        setMessage('')
+        setMessage('Ubicación actualizada correctamente.')
       }
     } catch (err) {
       if (err instanceof Error && 'status' in err && (err.status === 412 || err.status === 422) && !value.body.fotografia_base64) setCanDiscard(true)
@@ -135,8 +109,6 @@ export function UpdateLocation({ userId, location, photoVersion, canPhoto, canGp
     setError('')
     try {
       const result = await apiRequest<{ estado: string }>(`/ubicaciones/${location.id}/fotografia`, { method: 'PUT', body: legacy })
-      invalidateLocationPhoto(location.id)
-      invalidateLocationUpdates(location.id)
       onUpdated()
       if (result.estado === 'finalizada') {
         await deletePhotoDraft(userId, location.id)
@@ -178,15 +150,7 @@ export function UpdateLocation({ userId, location, photoVersion, canPhoto, canGp
   }
 
   if (loading) return <div role="status" aria-label="Comprobando actualizaciones pendientes"><SkeletonText lines={2} /></div>
-  if (draftsUnavailable) return <div role="alert" className="alert alert-error space-y-2">
-    <p>{error}</p>
-    <Button type="button" variant="secondary" onClick={() => {
-      setLoading(true)
-      setDraftsUnavailable(false)
-      setError('')
-      setDraftCheckAttempt((attempt) => attempt + 1)
-    }}>Reintentar comprobación</Button>
-  </div>
+  if (draftsUnavailable) return <p role="alert" className="alert alert-error">{error}</p>
   return <section className="space-y-3 border-t border-slate-100 pt-4">
     {message && <p role="status" className="alert alert-info">{message}</p>}
     {error && <p role="alert" className="alert alert-error">{error}</p>}
